@@ -87,6 +87,18 @@ export function openOrDownloadDocument(fileName: string, fileUrl?: string): void
     }
   }
 
+  // Jika URL berupa tautan eksternal (http/https), buka di tab baru secara aman
+  if (/^https?:\/\//i.test(fileUrl.trim())) {
+    const link = document.createElement('a');
+    link.href = fileUrl.trim();
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    return;
+  }
+
   // Fallback direct download
   const link = document.createElement('a');
   link.href = fileUrl;

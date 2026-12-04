@@ -17,6 +17,8 @@ import {
   Edit,
   Upload,
   Paperclip,
+  Link2,
+  ExternalLink,
 } from 'lucide-react';
 import { SuratMasuk, PengaturanSekolah, SifatSurat, StatusSuratMasuk } from '../types';
 import { formatTanggalIndonesia, buildLembarDisposisiHtml, printHtmlElement } from '../utils/exportUtils';
@@ -32,6 +34,22 @@ interface SuratMasukViewProps {
   onDeleteSuratMasuk: (id: string) => void;
   editingItem?: SuratMasuk | null;
   onClearEditing?: () => void;
+}
+
+function normalizeSafeHttpUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^(javascript|data|vbscript|file):/i.test(trimmed)) return null;
+  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.href;
+    }
+  } catch {
+    return null;
+  }
+  return null;
 }
 
 export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
@@ -65,7 +83,7 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
   const [pengirim, setPengirim] = useState('');
   const [perihal, setPerihal] = useState('');
   const [sifat, setSifat] = useState<SifatSurat>('Biasa');
-  const [status, setStatus] = useState<StatusSuratMasuk>('Menunggu Tindak Lanjut');
+  const [status, setStatus] = useState<StatusSuratMasuk>('Tidak Perlu Tindak Lanjut');
   const [tglTindakLanjut, setTglTindakLanjut] = useState('');
   const [disposisi, setDisposisi] = useState('');
   const [diteruskanKepada, setDiteruskanKepada] = useState('');
@@ -74,9 +92,30 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
   const [lampiranUrl, setLampiranUrl] = useState('');
   const [lampiranUkuran, setLampiranUkuran] = useState('');
   const [lampiranTipe, setLampiranTipe] = useState('');
+  const [lampiranLink, setLampiranLink] = useState('');
+  const [formLinkError, setFormLinkError] = useState<string | null>(null);
+
+  // Quick Link modal dari tabel surat masuk
+  const [quickLinkTarget, setQuickLinkTarget] = useState<SuratMasuk | null>(null);
+  const [quickLinkUrl, setQuickLinkUrl] = useState('');
+  const [quickLinkError, setQuickLinkError] = useState<string | null>(null);
+
+  const handleSifatChange = (nextSifat: SifatSurat) => {
+    setSifat(nextSifat);
+    if (nextSifat === 'Biasa' || nextSifat === 'Rahasia') {
+      setStatus('Tidak Perlu Tindak Lanjut');
+    } else if (nextSifat === 'Penting' && status === 'Tidak Perlu Tindak Lanjut') {
+      setStatus('Menunggu Tindak Lanjut');
+    }
+  };
 
   // Handle opening edit
   const openEdit = (sm: SuratMasuk) => {
+    const normalizedSifat: SifatSurat =
+      (sm.sifat as string) === 'Sangat Penting' ? 'Penting' : sm.sifat;
+    const existingIsLink = Boolean(
+      sm.lampiranUrl && /^https?:\/\//i.test(sm.lampiranUrl.trim())
+    );
     setFormId(sm.id);
     setNoAgenda(sm.noAgenda);
     setNoSurat(sm.noSurat);
@@ -84,16 +123,18 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
     setTglTerima(sm.tglTerima);
     setPengirim(sm.pengirim);
     setPerihal(sm.perihal);
-    setSifat(sm.sifat);
+    setSifat(normalizedSifat);
     setStatus(sm.status);
     setTglTindakLanjut(sm.tglTindakLanjut || '');
     setDisposisi(sm.disposisi || '');
     setDiteruskanKepada(sm.diteruskanKepada || '');
     setCatatan(sm.catatan || '');
-    setLampiranNama(sm.lampiranNama || '');
-    setLampiranUrl(sm.lampiranUrl || '');
-    setLampiranUkuran(sm.lampiranUkuran || '');
-    setLampiranTipe(sm.lampiranTipe || '');
+    setLampiranNama(existingIsLink ? '' : sm.lampiranNama || '');
+    setLampiranUrl(existingIsLink ? '' : sm.lampiranUrl || '');
+    setLampiranUkuran(existingIsLink ? '' : sm.lampiranUkuran || '');
+    setLampiranTipe(existingIsLink ? '' : sm.lampiranTipe || '');
+    setLampiranLink(existingIsLink ? sm.lampiranUrl || '' : '');
+    setFormLinkError(null);
     setShowFormModal(true);
   };
 
@@ -146,7 +187,7 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
     setPengirim('');
     setPerihal('');
     setSifat('Biasa');
-    setStatus('Menunggu Tindak Lanjut');
+    setStatus('Tidak Perlu Tindak Lanjut');
     setTglTindakLanjut('');
     setDisposisi('');
     setDiteruskanKepada('');
@@ -155,14 +196,34 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
     setLampiranUrl('');
     setLampiranUkuran('');
     setLampiranTipe('');
+    setLampiranLink('');
+    setFormLinkError(null);
     setShowFormModal(true);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setFormLinkError(null);
     if (!noSurat || !pengirim || !perihal) {
       alert('Mohon lengkapi Nomor Surat, Pengirim, dan Perihal!');
       return;
+    }
+
+    let finalLampiranNama = lampiranNama;
+    let finalLampiranUrl = lampiranUrl;
+    let finalLampiranUkuran = lampiranUkuran;
+    let finalLampiranTipe = lampiranTipe;
+
+    if (!finalLampiranUrl && lampiranLink.trim()) {
+      const normalizedLink = normalizeSafeHttpUrl(lampiranLink);
+      if (!normalizedLink) {
+        setFormLinkError('Format link dokumen tidak valid. Gunakan link diawali https:// atau http://');
+        return;
+      }
+      finalLampiranUrl = normalizedLink;
+      finalLampiranNama = 'Link Dokumen';
+      finalLampiranUkuran = 'Tautan';
+      finalLampiranTipe = 'link';
     }
 
     if (formId) {
@@ -182,10 +243,10 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
           disposisi,
           diteruskanKepada,
           catatan,
-          lampiranNama,
-          lampiranUrl,
-          lampiranUkuran,
-          lampiranTipe,
+          lampiranNama: finalLampiranNama,
+          lampiranUrl: finalLampiranUrl,
+          lampiranUkuran: finalLampiranUkuran,
+          lampiranTipe: finalLampiranTipe,
         });
       }
     } else {
@@ -202,14 +263,36 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
         disposisi,
         diteruskanKepada,
         catatan,
-        lampiranNama,
-        lampiranUrl,
-        lampiranUkuran,
-        lampiranTipe,
+        lampiranNama: finalLampiranNama,
+        lampiranUrl: finalLampiranUrl,
+        lampiranUkuran: finalLampiranUkuran,
+        lampiranTipe: finalLampiranTipe,
       });
     }
 
     setShowFormModal(false);
+  };
+
+  const handleSaveQuickLink = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickLinkTarget) return;
+    setQuickLinkError(null);
+
+    const normalized = normalizeSafeHttpUrl(quickLinkUrl);
+    if (!normalized) {
+      setQuickLinkError('Masukkan link dokumen yang valid (contoh: https://drive.google.com/...)');
+      return;
+    }
+
+    onUpdateSuratMasuk({
+      ...quickLinkTarget,
+      lampiranNama: 'Link Dokumen',
+      lampiranUrl: normalized,
+      lampiranUkuran: 'Tautan',
+      lampiranTipe: 'link',
+    });
+    setQuickLinkTarget(null);
+    setQuickLinkUrl('');
   };
 
   const handlePrintDisposisi = (sm: SuratMasuk) => {
@@ -245,7 +328,8 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
         sm.pengirim.toLowerCase().includes(searchTerm.toLowerCase()) ||
         sm.perihal.toLowerCase().includes(searchTerm.toLowerCase());
 
-      const matchesSifat = filterSifat === 'Semua' || sm.sifat === filterSifat;
+      const normalizedSmSifat = (sm.sifat as string) === 'Sangat Penting' ? 'Penting' : sm.sifat;
+      const matchesSifat = filterSifat === 'Semua' || normalizedSmSifat === filterSifat;
       const matchesStatus = filterStatus === 'Semua' || sm.status === filterStatus;
 
       return matchesSearch && matchesSifat && matchesStatus;
@@ -288,9 +372,8 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
               className="text-xs border border-slate-300 rounded-lg px-2.5 py-1.5 focus:ring-2 focus:ring-blue-600 focus:outline-none bg-white"
             >
               <option value="Semua">Semua Sifat</option>
-              <option value="Biasa">Biasa</option>
               <option value="Penting">Penting</option>
-              <option value="Sangat Penting">Sangat Penting</option>
+              <option value="Biasa">Biasa</option>
               <option value="Rahasia">Rahasia</option>
             </select>
           </div>
@@ -306,6 +389,7 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
               <option value="Menunggu Tindak Lanjut">Menunggu</option>
               <option value="Sedang Diproses">Diproses</option>
               <option value="Selesai">Selesai</option>
+              <option value="Tidak Perlu Tindak Lanjut">Tidak Perlu Tindak Lanjut</option>
             </select>
           </div>
         </div>
@@ -355,22 +439,38 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
                       </p>
                     )}
 
-                    {/* Berkas Dokumen Surat Masuk (Opsional) */}
+                    {/* Berkas Dokumen atau Link Surat Masuk (Opsional) */}
                     {sm.lampiranNama || sm.lampiranUrl ? (
                       <div className="mt-1 flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => openOrDownloadDocument(sm.lampiranNama || 'Dokumen_Surat_Masuk', sm.lampiranUrl)}
-                          className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-blue-50 hover:bg-blue-100 text-blue-900 text-[10px] font-semibold rounded border border-blue-200 transition-colors shadow-2xs cursor-pointer"
-                          title="Klik untuk membuka atau mengunduh berkas dokumen"
-                        >
-                          <Paperclip className="w-3 h-3 text-blue-700 shrink-0" />
-                          <span className="truncate max-w-[120px] sm:max-w-[160px]">{sm.lampiranNama || 'Dokumen Terlampir'}</span>
-                          {sm.lampiranUkuran && <span className="text-[9.5px] text-blue-600 font-normal">({sm.lampiranUkuran})</span>}
-                        </button>
+                        {sm.lampiranUrl && /^https?:\/\//i.test(sm.lampiranUrl.trim()) ? (
+                          <a
+                            href={sm.lampiranUrl.trim()}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-900 text-[10px] font-semibold rounded border border-indigo-200 transition-colors shadow-2xs"
+                            title={sm.lampiranUrl}
+                          >
+                            <Link2 className="w-3 h-3 text-indigo-700 shrink-0" />
+                            <span className="truncate max-w-[140px] sm:max-w-[180px]">
+                              {sm.lampiranNama || 'Link Dokumen'}
+                            </span>
+                            <ExternalLink className="w-2.5 h-2.5 text-indigo-600 shrink-0" />
+                          </a>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => openOrDownloadDocument(sm.lampiranNama || 'Dokumen_Surat_Masuk', sm.lampiranUrl)}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-blue-50 hover:bg-blue-100 text-blue-900 text-[10px] font-semibold rounded border border-blue-200 transition-colors shadow-2xs cursor-pointer"
+                            title="Klik untuk membuka atau mengunduh berkas dokumen"
+                          >
+                            <Paperclip className="w-3 h-3 text-blue-700 shrink-0" />
+                            <span className="truncate max-w-[120px] sm:max-w-[160px]">{sm.lampiranNama || 'Dokumen Terlampir'}</span>
+                            {sm.lampiranUkuran && <span className="text-[9.5px] text-blue-600 font-normal">({sm.lampiranUkuran})</span>}
+                          </button>
+                        )}
                       </div>
                     ) : (
-                      <div className="mt-0.5">
+                      <div className="mt-0.5 flex flex-wrap items-center gap-2.5">
                         <label className="inline-flex items-center gap-1 text-[10px] text-slate-400 hover:text-blue-900 cursor-pointer font-medium transition-colors hover:underline">
                           <Upload className="w-2.5 h-2.5 text-slate-400" />
                           <span>+ Upload Dokumen</span>
@@ -396,6 +496,18 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
                             }}
                           />
                         </label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setQuickLinkTarget(sm);
+                            setQuickLinkUrl('');
+                            setQuickLinkError(null);
+                          }}
+                          className="inline-flex items-center gap-1 text-[10px] text-slate-400 hover:text-indigo-800 cursor-pointer font-medium transition-colors hover:underline"
+                        >
+                          <Link2 className="w-2.5 h-2.5" />
+                          <span>+ Link</span>
+                        </button>
                       </div>
                     )}
                   </td>
@@ -417,25 +529,31 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
                     )}
                   </td>
                   <td className="py-2.5 px-3 whitespace-nowrap space-y-1">
-                    <span
-                      className={`inline-block text-[9.5px] font-bold px-1.5 py-0.5 rounded ${
-                        sm.sifat === 'Sangat Penting'
-                          ? 'bg-rose-100 text-rose-800 border border-rose-200'
-                          : sm.sifat === 'Penting'
-                          ? 'bg-amber-100 text-amber-800 border border-amber-200'
-                          : sm.sifat === 'Rahasia'
-                          ? 'bg-purple-100 text-purple-800 border border-purple-200'
-                          : 'bg-blue-100 text-blue-800 border border-blue-200'
-                      }`}
-                    >
-                      {sm.sifat}
-                    </span>
+                    {(() => {
+                      const displaySifat =
+                        (sm.sifat as string) === 'Sangat Penting' ? 'Penting' : sm.sifat;
+                      return (
+                        <span
+                          className={`inline-block text-[9.5px] font-bold px-1.5 py-0.5 rounded ${
+                            displaySifat === 'Penting'
+                              ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                              : displaySifat === 'Rahasia'
+                              ? 'bg-purple-100 text-purple-800 border border-purple-200'
+                              : 'bg-blue-100 text-blue-800 border border-blue-200'
+                          }`}
+                        >
+                          {displaySifat}
+                        </span>
+                      );
+                    })()}
                     <span
                       className={`block text-[9.5px] font-medium px-1.5 py-0.5 rounded w-max ${
                         sm.status === 'Selesai'
                           ? 'bg-emerald-100 text-emerald-800'
                           : sm.status === 'Sedang Diproses'
                           ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                          : sm.status === 'Tidak Perlu Tindak Lanjut'
+                          ? 'bg-slate-100 text-slate-600 border border-slate-200'
                           : 'bg-slate-100 text-slate-700'
                       }`}
                     >
@@ -618,12 +736,11 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
                   </label>
                   <select
                     value={sifat}
-                    onChange={(e) => setSifat(e.target.value as SifatSurat)}
+                    onChange={(e) => handleSifatChange(e.target.value as SifatSurat)}
                     className="w-full border border-slate-300 rounded-xl px-4 py-2.5 sm:py-3 text-sm focus:ring-2 focus:ring-blue-600 focus:outline-none bg-white shadow-2xs"
                   >
-                    <option value="Biasa">Biasa</option>
                     <option value="Penting">Penting</option>
-                    <option value="Sangat Penting">Sangat Penting</option>
+                    <option value="Biasa">Biasa</option>
                     <option value="Rahasia">Rahasia</option>
                   </select>
                 </div>
@@ -639,6 +756,7 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
                     <option value="Menunggu Tindak Lanjut">Menunggu Tindak Lanjut</option>
                     <option value="Sedang Diproses">Sedang Diproses</option>
                     <option value="Selesai">Selesai</option>
+                    <option value="Tidak Perlu Tindak Lanjut">Tidak Perlu Tindak Lanjut</option>
                   </select>
                 </div>
                 <div>
@@ -703,12 +821,12 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
                 />
               </div>
 
-              {/* Upload Dokumen Surat Masuk (Opsional) */}
-              <div className="p-3.5 sm:p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-2.5">
+              {/* Upload Dokumen / Link Surat Masuk (Opsional) */}
+              <div className="p-3.5 sm:p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
                 <div className="flex items-center justify-between">
                   <label className="font-bold text-slate-800 text-xs flex items-center gap-1.5">
                     <Paperclip className="w-4 h-4 text-blue-900" />
-                    <span>Upload Dokumen / Scan Surat Masuk</span>
+                    <span>Upload Dokumen / Scan atau Link Surat Masuk</span>
                   </label>
                   <span className="text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded-md">
                     Opsional
@@ -756,6 +874,8 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
                               setLampiranUrl(res.url);
                               setLampiranUkuran(res.size);
                               setLampiranTipe(res.type);
+                              setLampiranLink('');
+                              setFormLinkError(null);
                             } catch (err: any) {
                               alert(err.message || 'Gagal membaca file');
                             }
@@ -778,33 +898,84 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
                     </div>
                   </div>
                 ) : (
-                  <label className="flex flex-col items-center justify-center p-4 border-2 border-dashed border-slate-300 hover:border-blue-600 rounded-xl bg-white hover:bg-blue-50/30 cursor-pointer transition-colors text-center">
-                    <Upload className="w-6 h-6 text-blue-900 mb-1" />
-                    <span className="text-xs font-bold text-slate-800">
-                      Pilih / Tarik Dokumen Surat Masuk (PDF, DOCX, Gambar)
-                    </span>
-                    <span className="text-[11px] text-slate-500 mt-0.5">
-                      Pengaturan bersifat opsional • Berkas fisik dapat disimpan tanpa upload
-                    </span>
-                    <input
-                      type="file"
-                      accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.webp"
-                      className="hidden"
-                      onChange={async (e) => {
-                        const file = e.target.files?.[0];
-                        if (!file) return;
-                        try {
-                          const res = await readFileAsDataUrl(file);
-                          setLampiranNama(res.name);
-                          setLampiranUrl(res.url);
-                          setLampiranUkuran(res.size);
-                          setLampiranTipe(res.type);
-                        } catch (err: any) {
-                          alert(err.message || 'Gagal membaca file');
-                        }
-                      }}
-                    />
-                  </label>
+                  <>
+                    <label className="flex flex-col items-center justify-center p-4 border-2 border-dashed border-slate-300 hover:border-blue-600 rounded-xl bg-white hover:bg-blue-50/30 cursor-pointer transition-colors text-center">
+                      <Upload className="w-6 h-6 text-blue-900 mb-1" />
+                      <span className="text-xs font-bold text-slate-800">
+                        Pilih / Tarik Dokumen Surat Masuk (PDF, DOCX, Gambar)
+                      </span>
+                      <span className="text-[11px] text-slate-500 mt-0.5">
+                        Pengaturan bersifat opsional • Berkas fisik dapat disimpan tanpa upload
+                      </span>
+                      <input
+                        type="file"
+                        accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.webp"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          try {
+                            const res = await readFileAsDataUrl(file);
+                            setLampiranNama(res.name);
+                            setLampiranUrl(res.url);
+                            setLampiranUkuran(res.size);
+                            setLampiranTipe(res.type);
+                            setLampiranLink('');
+                            setFormLinkError(null);
+                          } catch (err: any) {
+                            alert(err.message || 'Gagal membaca file');
+                          }
+                        }}
+                      />
+                    </label>
+
+                    <div className="space-y-1.5">
+                      <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                        <Link2 className="w-3.5 h-3.5 text-indigo-700" />
+                        <span>Atau hanya masukkan Link Dokumen (Google Drive / URL):</span>
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={lampiranLink}
+                          onChange={(e) => {
+                            setLampiranLink(e.target.value);
+                            if (formLinkError) setFormLinkError(null);
+                          }}
+                          placeholder="Contoh: https://drive.google.com/file/d/..."
+                          className="flex-1 bg-white border border-slate-300 rounded-xl px-3.5 py-2 text-xs sm:text-sm text-slate-900 focus:ring-2 focus:ring-blue-600 focus:outline-none shadow-2xs"
+                        />
+                        {normalizeSafeHttpUrl(lampiranLink) && (
+                          <a
+                            href={normalizeSafeHttpUrl(lampiranLink)!}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="px-3 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-xl text-xs font-bold inline-flex items-center gap-1 shrink-0"
+                            title="Uji buka link di tab baru"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            <span>Buka</span>
+                          </a>
+                        )}
+                        {lampiranLink && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setLampiranLink('');
+                              setFormLinkError(null);
+                            }}
+                            className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors cursor-pointer shrink-0"
+                            title="Hapus Link"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                      {formLinkError && (
+                        <p className="text-[11px] font-medium text-rose-600">{formLinkError}</p>
+                      )}
+                    </div>
+                  </>
                 )}
               </div>
 
@@ -986,6 +1157,72 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
                 Ya, Hapus Surat
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Tambah Link Dokumen Cepat dari Tabel */}
+      {quickLinkTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div className="flex items-center gap-2">
+                <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-700 flex items-center justify-center">
+                  <Link2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">Upload Link Dokumen</h3>
+                  <p className="text-[11px] text-slate-500 truncate max-w-[240px]">
+                    {quickLinkTarget.noSurat}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQuickLinkTarget(null)}
+                className="p-1 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveQuickLink} className="mt-4 space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Tautan Link Dokumen (Google Drive / URL) *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={quickLinkUrl}
+                  onChange={(e) => {
+                    setQuickLinkUrl(e.target.value);
+                    if (quickLinkError) setQuickLinkError(null);
+                  }}
+                  placeholder="https://drive.google.com/file/d/..."
+                  className="w-full text-xs sm:text-sm border border-slate-300 rounded-xl px-3.5 py-2.5 focus:ring-2 focus:ring-indigo-600 focus:outline-none"
+                />
+                {quickLinkError && (
+                  <p className="text-xs text-rose-600 font-medium mt-1.5">{quickLinkError}</p>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setQuickLinkTarget(null)}
+                  className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 text-xs font-bold bg-indigo-700 hover:bg-indigo-600 text-white rounded-xl shadow-xs cursor-pointer"
+                >
+                  Simpan Link
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

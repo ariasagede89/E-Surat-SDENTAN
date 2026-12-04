@@ -330,6 +330,7 @@ export const FilterSuratView: React.FC<FilterSuratViewProps> = ({
               <option value="Menunggu Tindak Lanjut">Menunggu Tindak Lanjut</option>
               <option value="Sedang Diproses">Sedang Diproses</option>
               <option value="Selesai">Selesai (Surat Masuk)</option>
+              <option value="Tidak Perlu Tindak Lanjut">Tidak Perlu Tindak Lanjut (Surat Masuk)</option>
               <option value="Konsep">Konsep (Surat Keluar)</option>
               <option value="Disetujui">Disetujui (Surat Keluar)</option>
               <option value="Terkirim">Terkirim (Surat Keluar)</option>

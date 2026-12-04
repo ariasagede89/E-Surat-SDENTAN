@@ -197,7 +197,7 @@ export const INITIAL_SURAT_MASUK: SuratMasuk[] = [
     tglTerima: '2026-09-09',
     pengirim: 'Dinas Pendidikan Kepemudaan dan Olahraga Kab. Jembrana',
     perihal: 'Pemberitahuan Pelaksanaan Asesmen Nasional Berbasis Komputer (ANBK) SD Tahun 2026',
-    sifat: 'Sangat Penting',
+    sifat: 'Penting',
     status: 'Menunggu Tindak Lanjut',
     tglTindakLanjut: '2026-09-12',
     disposisi: 'Segera koordinasikan dengan proktor dan teknisi sekolah, siapkan lab komputer dan simulasi siswa kelas 5.',

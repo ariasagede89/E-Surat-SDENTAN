@@ -1,5 +1,5 @@
-export type SifatSurat = 'Biasa' | 'Penting' | 'Sangat Penting' | 'Rahasia';
-export type StatusSuratMasuk = 'Menunggu Tindak Lanjut' | 'Sedang Diproses' | 'Selesai';
+export type SifatSurat = 'Penting' | 'Biasa' | 'Rahasia';
+export type StatusSuratMasuk = 'Menunggu Tindak Lanjut' | 'Sedang Diproses' | 'Selesai' | 'Tidak Perlu Tindak Lanjut';
 export type JenisSuratKeluar =
   | 'surat_ijin_guru'
   | 'surat_keterangan'

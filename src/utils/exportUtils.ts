@@ -3482,9 +3482,9 @@ export function buildLembarDisposisiHtml(surat: SuratMasuk, sekolah: PengaturanS
           <td style="padding: 6px; width: 50%;"><strong>Nomor Agenda:</strong> ${surat.noAgenda}</td>
           <td style="padding: 6px; width: 50%;">
             <strong>Sifat:</strong> 
-            [ ${surat.sifat === 'Sangat Penting' ? 'X' : ' '} ] Sangat Penting &nbsp;&nbsp;
             [ ${surat.sifat === 'Penting' ? 'X' : ' '} ] Penting &nbsp;&nbsp;
-            [ ${surat.sifat === 'Biasa' ? 'X' : ' '} ] Biasa
+            [ ${surat.sifat === 'Biasa' ? 'X' : ' '} ] Biasa &nbsp;&nbsp;
+            [ ${surat.sifat === 'Rahasia' ? 'X' : ' '} ] Rahasia
           </td>
         </tr>
         <tr>

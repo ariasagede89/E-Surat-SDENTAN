@@ -72,7 +72,12 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
 
   // Notifikasi H-1: Surat masuk yang harus ditindaklanjuti namun belum selesai pada H-1 (atau sudah hari H / melewati batas)
   const suratNotifikasiHMinus1 = suratMasukList
-    .filter((s) => s.status !== 'Selesai' && Boolean(s.tglTindakLanjut))
+    .filter(
+      (s) =>
+        s.status !== 'Selesai' &&
+        s.status !== 'Tidak Perlu Tindak Lanjut' &&
+        Boolean(s.tglTindakLanjut)
+    )
     .map((s) => ({
       surat: s,
       diffDays: getDaysUntilDeadline(s.tglTindakLanjut),
@@ -82,16 +87,17 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
 
   // b. Surat masuk yang harus segera ditindaklanjuti
   const suratPerluTindakLanjut = suratMasukList
-    .filter((s) => s.status !== 'Selesai')
+    .filter((s) => s.status !== 'Selesai' && s.status !== 'Tidak Perlu Tindak Lanjut')
     .sort((a, b) => {
-      // Sort by urgency: Sangat Penting first, then deadline
+      // Sort by urgency: Penting first, then Rahasia, then Biasa, then deadline
       const priorityWeight: Record<SifatSurat, number> = {
-        'Sangat Penting': 3,
-        'Penting': 2,
+        'Penting': 3,
         'Rahasia': 2,
         'Biasa': 1,
       };
-      const diffPriority = (priorityWeight[b.sifat] || 1) - (priorityWeight[a.sifat] || 1);
+      const normA = ((a.sifat as string) === 'Sangat Penting' ? 'Penting' : a.sifat) as SifatSurat;
+      const normB = ((b.sifat as string) === 'Sangat Penting' ? 'Penting' : b.sifat) as SifatSurat;
+      const diffPriority = (priorityWeight[normB] || 1) - (priorityWeight[normA] || 1);
       if (diffPriority !== 0) return diffPriority;
       return String(a.tglTindakLanjut || '').localeCompare(String(b.tglTindakLanjut || ''));
     });
@@ -478,8 +484,9 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
               </div>
             ) : (
               suratPerluTindakLanjut.map((sm) => {
-                const isSangatPenting = sm.sifat === 'Sangat Penting';
-                const isPenting = sm.sifat === 'Penting';
+                const displaySifat = (sm.sifat as string) === 'Sangat Penting' ? 'Penting' : sm.sifat;
+                const isPenting = displaySifat === 'Penting';
+                const isRahasia = displaySifat === 'Rahasia';
                 const diffDays = getDaysUntilDeadline(sm.tglTindakLanjut);
                 const isUrgentH1 = diffDays !== null && diffDays <= 1;
 
@@ -497,14 +504,14 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
                         <div className="flex items-center gap-2 flex-wrap">
                           <span
                             className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
-                              isSangatPenting
-                                ? 'bg-rose-100 text-rose-800 border border-rose-200'
-                                : isPenting
+                              isPenting
                                 ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                                : isRahasia
+                                ? 'bg-purple-100 text-purple-800 border border-purple-200'
                                 : 'bg-blue-100 text-blue-800 border border-blue-200'
                             }`}
                           >
-                            {sm.sifat}
+                            {displaySifat}
                           </span>
                           {isUrgentH1 && (
                             <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-600 text-white">
