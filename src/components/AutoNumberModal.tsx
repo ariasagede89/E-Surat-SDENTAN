@@ -255,12 +255,13 @@ export const AutoNumberModal: React.FC<AutoNumberModalProps> = ({
     setExtFileLoading(true);
     setExtError('');
     try {
-      const res = await readFileAsDataUrl(file, 15);
+      const res = await readFileAsDataUrl(file, 10);
       setExtFile(res);
     } catch (err: any) {
       setExtError(err?.message || 'Gagal membaca berkas dokumen.');
     } finally {
       setExtFileLoading(false);
+      e.target.value = '';
     }
   };
 
@@ -293,10 +294,10 @@ export const AutoNumberModal: React.FC<AutoNumberModalProps> = ({
         penandatangan: extPenandatanganNama || resolvedKepsek.nama,
         nipPenandatangan: extPenandatanganNip || resolvedKepsek.nip,
         jabatanPenandatangan: extPenandatanganJabatan || resolvedKepsek.jabatan,
-        lampiranNama: extFile?.name,
-        lampiranUrl: extFile?.url,
-        lampiranUkuran: extFile?.size,
-        lampiranTipe: extFile?.type,
+        lampiranNama: extFile?.name || '',
+        lampiranUrl: extFile?.url || '',
+        lampiranUkuran: extFile?.size || '',
+        lampiranTipe: extFile?.type || '',
         dataKhusus: {
           isEksternal: true,
           keterangan:
@@ -324,10 +325,10 @@ export const AutoNumberModal: React.FC<AutoNumberModalProps> = ({
           keterangan:
             extKeterangan.trim() ||
             'Surat Lainnya dibuat di luar sistem, tercatat resmi dalam agenda penomoran.',
-          lampiranNama: extFile?.name,
-          lampiranUrl: extFile?.url,
-          lampiranUkuran: extFile?.size,
-          lampiranTipe: extFile?.type,
+          lampiranNama: extFile?.name || '',
+          lampiranUrl: extFile?.url || '',
+          lampiranUkuran: extFile?.size || '',
+          lampiranTipe: extFile?.type || '',
         });
       }
 

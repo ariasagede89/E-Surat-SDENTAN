@@ -38,6 +38,8 @@ import {
   purgeDummyDocsFromFirestore,
   clearFirestoreCollection,
   syncAllLocalDataToFirestore,
+  saveAttachmentChunksAndSyncDoc,
+  deleteAttachmentChunksForDoc,
 } from './firebase/firestoreService';
 import {
   SuratMasuk,
@@ -106,10 +108,18 @@ function stripHeavyBase64ForCache(value: unknown): unknown {
     return value.map((item) => {
       if (item && typeof item === 'object') {
         const copy: Record<string, any> = { ...(item as Record<string, any>) };
-        if (typeof copy.lampiranUrl === 'string' && copy.lampiranUrl.length > 50_000) {
+        if (typeof copy.lampiranUrl === 'string' && copy.lampiranUrl.length > 350_000) {
           delete copy.lampiranUrl;
         }
-        if (typeof copy.fileUrl === 'string' && copy.fileUrl.length > 50_000) {
+        if (
+          copy.dataKhusus &&
+          typeof copy.dataKhusus === 'object' &&
+          typeof copy.dataKhusus.lampiranUrl === 'string' &&
+          copy.dataKhusus.lampiranUrl.length > 50_000
+        ) {
+          copy.dataKhusus = { ...copy.dataKhusus, lampiranUrl: '' };
+        }
+        if (typeof copy.fileUrl === 'string' && copy.fileUrl.length > 350_000) {
           delete copy.fileUrl;
         }
         return copy;
@@ -136,10 +146,10 @@ function stripHeavyBase64ForCache(value: unknown): unknown {
 function safeWriteJsonToStorage(key: string, value: unknown): void {
   try {
     const serialized = JSON.stringify(value);
-    // Hindari menyimpan payload > 900KB ke localStorage agar tidak melebihi kuota 5MB browser
-    if (serialized.length > 900_000) {
+    // Hindari menyimpan payload > 1.5MB pada satu key localStorage agar aman di bawah kuota 5MB browser
+    if (serialized.length > 1_500_000) {
       const compact = JSON.stringify(stripHeavyBase64ForCache(value));
-      if (compact.length <= 900_000) {
+      if (compact.length <= 1_500_000) {
         localStorage.setItem(key, compact);
       }
       return;
@@ -511,85 +521,147 @@ export default function App() {
     safeWriteJsonToStorage('simas_loker_ptk_access', lokerPtkAccessList);
   }, [lokerPtkAccessList]);
 
-  // Handlers for Surat Masuk with Firestore Sync
+  // Handlers for Surat Masuk with Firestore Sync & Large Attachment Support
   const handleAddSuratMasuk = async (newItem: Omit<SuratMasuk, 'id' | 'createdAt'>) => {
     const id = 'sm_' + Date.now();
     const created: SuratMasuk = { ...newItem, id, createdAt: new Date().toISOString() };
     setSuratMasukList((prev) => [created, ...prev].sort(compareSuratMasukDesc));
-    const ok = await syncDocToFirestore('suratMasuk', created);
+    if (!firebaseActive) {
+      showToast('Data disimpan di penyimpanan lokal browser', 'info');
+      return;
+    }
+    const { ok, persistedItem, errorMessage } = await saveAttachmentChunksAndSyncDoc('suratMasuk', created);
     if (ok) {
-      showToast('Surat Masuk berhasil disimpan ke Cloud Firestore', 'success');
+      setSuratMasukList((prev) =>
+        prev.map((s) => (s.id === persistedItem.id ? persistedItem : s)).sort(compareSuratMasukDesc)
+      );
+      showToast(
+        created.kategori === 'surat_edaran'
+          ? 'Surat Edaran / Peraturan berhasil disimpan ke Cloud Firestore'
+          : 'Surat Masuk berhasil disimpan ke Cloud Firestore',
+        'success'
+      );
     } else {
-      showToast('Surat Masuk disimpan di penyimpanan lokal browser', 'info');
+      showToast(errorMessage || 'Gagal menyimpan ke Cloud Firestore', 'error');
     }
   };
 
   const handleUpdateSuratMasuk = async (updated: SuratMasuk) => {
     setSuratMasukList((prev) => prev.map((s) => (s.id === updated.id ? updated : s)).sort(compareSuratMasukDesc));
-    const ok = await syncDocToFirestore('suratMasuk', updated);
+    if (!firebaseActive) {
+      showToast('Perubahan disimpan di penyimpanan lokal browser', 'info');
+      return;
+    }
+    const { ok, persistedItem, errorMessage } = await saveAttachmentChunksAndSyncDoc('suratMasuk', updated);
     if (ok) {
-      showToast('Perubahan Surat Masuk disimpan ke Cloud Firestore', 'success');
+      setSuratMasukList((prev) =>
+        prev.map((s) => (s.id === persistedItem.id ? persistedItem : s)).sort(compareSuratMasukDesc)
+      );
+      showToast(
+        updated.kategori === 'surat_edaran'
+          ? 'Perubahan Surat Edaran / Peraturan disimpan ke Cloud Firestore'
+          : 'Perubahan Surat Masuk disimpan ke Cloud Firestore',
+        'success'
+      );
+    } else {
+      showToast(errorMessage || 'Gagal menyimpan perubahan ke Cloud Firestore', 'error');
     }
   };
 
   const handleDeleteSuratMasuk = async (id: string) => {
     setSuratMasukList((prev) => prev.filter((s) => s.id !== id));
     await removeDocFromFirestore('suratMasuk', id);
-    showToast('Surat Masuk dihapus dari Cloud Firestore', 'info');
+    await deleteAttachmentChunksForDoc('suratMasuk', id);
+    showToast('Data surat dihapus dari Cloud Firestore', 'info');
   };
 
-  // Handlers for Surat Keluar with Firestore Sync
+  // Handlers for Surat Keluar with Firestore Sync & Large Attachment Support
   const handleAddSuratKeluar = async (newItem: Omit<SuratKeluar, 'id' | 'createdAt'>) => {
     const id = 'sk_' + Date.now();
     const created: SuratKeluar = { ...newItem, id, createdAt: new Date().toISOString() };
     setSuratKeluarList((prev) => [created, ...prev].sort(compareSuratKeluarDesc));
-    const ok = await syncDocToFirestore('suratKeluar', created);
+    if (!firebaseActive) {
+      showToast('Surat Keluar disimpan di penyimpanan lokal browser', 'info');
+      return;
+    }
+    const { ok, persistedItem, errorMessage } = await saveAttachmentChunksAndSyncDoc('suratKeluar', created);
     if (ok) {
+      setSuratKeluarList((prev) =>
+        prev.map((s) => (s.id === persistedItem.id ? persistedItem : s)).sort(compareSuratKeluarDesc)
+      );
       showToast('Surat Keluar berhasil disimpan ke Cloud Firestore', 'success');
     } else {
-      showToast('Surat Keluar disimpan di penyimpanan lokal browser', 'info');
+      showToast(errorMessage || 'Gagal menyimpan Surat Keluar ke Cloud Firestore', 'error');
     }
   };
 
   const handleUpdateSuratKeluar = async (updated: SuratKeluar) => {
     setSuratKeluarList((prev) => prev.map((s) => (s.id === updated.id ? updated : s)).sort(compareSuratKeluarDesc));
     setPreviewSuratKeluar((prev) => (prev && prev.id === updated.id ? updated : prev));
-    const ok = await syncDocToFirestore('suratKeluar', updated);
+    if (!firebaseActive) {
+      showToast('Perubahan Surat Keluar disimpan di penyimpanan lokal browser', 'info');
+      return;
+    }
+    const { ok, persistedItem, errorMessage } = await saveAttachmentChunksAndSyncDoc('suratKeluar', updated);
     if (ok) {
+      setSuratKeluarList((prev) =>
+        prev.map((s) => (s.id === persistedItem.id ? persistedItem : s)).sort(compareSuratKeluarDesc)
+      );
+      setPreviewSuratKeluar((prev) => (prev && prev.id === persistedItem.id ? persistedItem : prev));
       showToast('Perubahan Surat Keluar disimpan ke Cloud Firestore', 'success');
+    } else {
+      showToast(errorMessage || 'Gagal menyimpan perubahan Surat Keluar ke Cloud Firestore', 'error');
     }
   };
 
   const handleDeleteSuratKeluar = async (id: string) => {
     setSuratKeluarList((prev) => prev.filter((s) => s.id !== id));
     await removeDocFromFirestore('suratKeluar', id);
+    await deleteAttachmentChunksForDoc('suratKeluar', id);
     showToast('Surat Keluar dihapus dari Cloud Firestore', 'info');
   };
 
-  // Handlers for Arsip with Firestore Sync
+  // Handlers for Arsip with Firestore Sync & Large Attachment Support
   const handleAddArsip = async (newItem: Omit<ArsipSurat, 'id'>) => {
     const id = 'ar_' + Date.now();
     const created: ArsipSurat = { ...newItem, id };
     setArsipList((prev) => [created, ...prev].sort(compareSuratKeluarDesc));
-    const ok = await syncDocToFirestore('arsipSurat', created);
+    if (!firebaseActive) {
+      showToast('Buku Arsip disimpan di penyimpanan lokal browser', 'info');
+      return;
+    }
+    const { ok, persistedItem, errorMessage } = await saveAttachmentChunksAndSyncDoc('arsipSurat', created);
     if (ok) {
+      setArsipList((prev) =>
+        prev.map((a) => (a.id === persistedItem.id ? persistedItem : a)).sort(compareSuratKeluarDesc)
+      );
       showToast('Buku Arsip berhasil disimpan ke Cloud Firestore', 'success');
     } else {
-      showToast('Buku Arsip disimpan di penyimpanan lokal browser', 'info');
+      showToast(errorMessage || 'Gagal menyimpan Arsip ke Cloud Firestore', 'error');
     }
   };
 
   const handleDeleteArsip = async (id: string) => {
     setArsipList((prev) => prev.filter((a) => a.id !== id));
     await removeDocFromFirestore('arsipSurat', id);
+    await deleteAttachmentChunksForDoc('arsipSurat', id);
     showToast('Dokumen arsip dihapus dari Cloud Firestore', 'info');
   };
 
   const handleUpdateArsip = async (updated: ArsipSurat) => {
     setArsipList((prev) => prev.map((a) => (a.id === updated.id ? updated : a)).sort(compareSuratKeluarDesc));
-    const ok = await syncDocToFirestore('arsipSurat', updated);
+    if (!firebaseActive) {
+      showToast('Perubahan arsip disimpan di penyimpanan lokal browser', 'info');
+      return;
+    }
+    const { ok, persistedItem, errorMessage } = await saveAttachmentChunksAndSyncDoc('arsipSurat', updated);
     if (ok) {
+      setArsipList((prev) =>
+        prev.map((a) => (a.id === persistedItem.id ? persistedItem : a)).sort(compareSuratKeluarDesc)
+      );
       showToast('Perubahan arsip disimpan ke Cloud Firestore', 'success');
+    } else {
+      showToast(errorMessage || 'Gagal menyimpan perubahan arsip ke Cloud Firestore', 'error');
     }
   };
 
@@ -1366,6 +1438,7 @@ export default function App() {
             guruList={guruList}
             siswaList={siswaList}
             sekolah={sekolah}
+            onUpdateSekolah={handleSaveSekolah}
             onAddSuratKeluar={handleAddSuratKeluar}
             onUpdateSuratKeluar={handleUpdateSuratKeluar}
             onDeleteSuratKeluar={handleDeleteSuratKeluar}

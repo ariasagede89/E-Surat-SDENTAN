@@ -15,6 +15,7 @@ export type StatusSuratKeluar = 'Konsep' | 'Disetujui' | 'Terkirim' | 'Diarsipka
 
 export interface SuratMasuk {
   id: string;
+  kategori?: 'surat_masuk' | 'surat_edaran';
   noAgenda: string;
   noSurat: string;
   tglSurat: string;
@@ -208,6 +209,7 @@ export interface PengaturanSekolah {
   kopImageUrl?: string;
   capSekolahUrl?: string;
   ttdKepalaSekolahUrl?: string;
+  lokasiArsipList?: string[];
 }
 
 export interface FirebaseAppConfig {

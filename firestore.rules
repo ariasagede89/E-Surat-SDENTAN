@@ -186,11 +186,31 @@ service cloud.firestore {
       allow delete: if isValidId(itemId);
     }
 
+    function isValidLampiranChunk(data) {
+      return data.keys().hasAll(['parentCol', 'parentId', 'version', 'index', 'total', 'data', 'createdAt'])
+        && data.keys().hasOnly(['id', 'parentCol', 'parentId', 'version', 'index', 'total', 'data', 'createdAt'])
+        && (!('id' in data) || (data.id is string && data.id.size() <= 128))
+        && data.parentCol is string && data.parentCol in ['suratMasuk', 'suratKeluar', 'arsipSurat', 'lokerPtk']
+        && data.parentId is string && data.parentId.size() > 0 && data.parentId.size() <= 128
+        && data.version is string && data.version.size() > 0 && data.version.size() <= 40
+        && data.index is int && data.index >= 0 && data.index < 50
+        && data.total is int && data.total > 0 && data.total <= 50
+        && data.data is string && data.data.size() > 0 && data.data.size() <= 600000
+        && data.createdAt is string && data.createdAt.size() <= 50;
+    }
+
     // Rules for Pengaturan Akses & Password Loker PTK
     match /lokerPtkAccess/{ptkId} {
       allow read: if true;
       allow create, update: if isValidId(ptkId) && isValidLokerPtkAccess(request.resource.data);
       allow delete: if isValidId(ptkId);
+    }
+
+    // Rules for Lampiran Chunks (berkas ukuran besar)
+    match /lampiranChunks/{chunkId} {
+      allow read: if true;
+      allow create, update: if isValidId(chunkId) && isValidLampiranChunk(request.resource.data);
+      allow delete: if isValidId(chunkId);
     }
   }
 }

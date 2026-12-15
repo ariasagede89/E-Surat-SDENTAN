@@ -6,6 +6,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
+        "kategori": { "type": "string", "enum": ["surat_masuk", "surat_edaran"] },
         "noAgenda": { "type": "string", "maxLength": 50 },
         "noSurat": { "type": "string", "maxLength": 100 },
         "tglSurat": { "type": "string", "maxLength": 30 },
@@ -15,9 +16,17 @@
         "sifat": { "type": "string", "enum": ["Penting", "Biasa", "Rahasia"] },
         "status": { "type": "string", "enum": ["Menunggu Tindak Lanjut", "Sedang Diproses", "Selesai", "Tidak Perlu Tindak Lanjut"] },
         "tglTindakLanjut": { "type": "string", "maxLength": 30 },
+        "petugasTindakLanjut": { "type": "string", "maxLength": 200 },
+        "tglSelesaiTindakLanjut": { "type": "string", "maxLength": 30 },
+        "catatanTindakLanjut": { "type": "string", "maxLength": 1000 },
         "disposisi": { "type": "string", "maxLength": 1000 },
         "diteruskanKepada": { "type": "string", "maxLength": 200 },
+        "catatan": { "type": "string", "maxLength": 1000 },
         "keterangan": { "type": "string", "maxLength": 1000 },
+        "lampiranNama": { "type": "string", "maxLength": 255 },
+        "lampiranUrl": { "type": "string", "maxLength": 950000 },
+        "lampiranUkuran": { "type": "string", "maxLength": 50 },
+        "lampiranTipe": { "type": "string", "maxLength": 150 },
         "createdAt": { "type": "string", "maxLength": 50 },
         "updatedAt": { "type": "string", "maxLength": 50 }
       },
@@ -41,6 +50,12 @@
         "status": { "type": "string", "enum": ["Konsep", "Disetujui", "Terkirim", "Diarsipkan"] },
         "penandatangan": { "type": "string", "maxLength": 200 },
         "nipPenandatangan": { "type": "string", "maxLength": 50 },
+        "jabatanPenandatangan": { "type": "string", "maxLength": 200 },
+        "lampiranNama": { "type": "string", "maxLength": 255 },
+        "lampiranUrl": { "type": "string", "maxLength": 950000 },
+        "lampiranUkuran": { "type": "string", "maxLength": 50 },
+        "lampiranTipe": { "type": "string", "maxLength": 150 },
+        "tempatArsip": { "type": "string", "maxLength": 200 },
         "createdAt": { "type": "string", "maxLength": 50 },
         "updatedAt": { "type": "string", "maxLength": 50 }
       },
@@ -56,10 +71,15 @@
         "kodeKlasifikasi": { "type": "string", "maxLength": 50 },
         "perihal": { "type": "string", "maxLength": 500 },
         "tujuan": { "type": "string", "maxLength": 300 },
+        "tglSurat": { "type": "string", "maxLength": 30 },
         "tglArsip": { "type": "string", "maxLength": 30 },
         "lokasiFisik": { "type": "string", "maxLength": 200 },
         "kategori": { "type": "string", "maxLength": 100 },
-        "keterangan": { "type": "string", "maxLength": 500 }
+        "keterangan": { "type": "string", "maxLength": 500 },
+        "lampiranNama": { "type": "string", "maxLength": 255 },
+        "lampiranUrl": { "type": "string", "maxLength": 950000 },
+        "lampiranUkuran": { "type": "string", "maxLength": 50 },
+        "lampiranTipe": { "type": "string", "maxLength": 150 }
       },
       "required": ["noSurat", "perihal", "tglArsip"]
     },
@@ -125,7 +145,8 @@
         "kodeSuratSekolah": { "type": "string", "maxLength": 50 },
         "kopImageUrl": { "type": "string", "maxLength": 900000 },
         "capSekolahUrl": { "type": "string", "maxLength": 900000 },
-        "ttdKepalaSekolahUrl": { "type": "string", "maxLength": 900000 }
+        "ttdKepalaSekolahUrl": { "type": "string", "maxLength": 900000 },
+        "lokasiArsipList": { "type": "array", "description": "Daftar nama lokasi fisik arsip surat keluar" }
       },
       "required": ["namaSekolah", "kepalaSekolah"]
     },
@@ -215,6 +236,22 @@
         "updatedAt": { "type": "string", "maxLength": 50 }
       },
       "required": ["ptkId", "ptkNama", "isProtected", "passwordHash", "updatedAt"]
+    },
+    "LampiranChunk": {
+      "title": "LampiranChunk",
+      "description": "Potongan berkas lampiran berukuran besar untuk surat masuk, surat keluar, dan arsip",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "parentCol": { "type": "string", "enum": ["suratMasuk", "suratKeluar", "arsipSurat", "lokerPtk"] },
+        "parentId": { "type": "string", "maxLength": 128 },
+        "version": { "type": "string", "maxLength": 40 },
+        "index": { "type": "integer" },
+        "total": { "type": "integer" },
+        "data": { "type": "string", "maxLength": 600000 },
+        "createdAt": { "type": "string", "maxLength": 50 }
+      },
+      "required": ["parentCol", "parentId", "version", "index", "total", "data", "createdAt"]
     }
   },
   "firestore": {
@@ -261,6 +298,10 @@
     "/lokerPtkAccess/{ptkId}": {
       "schema": "LokerPtkAccess",
       "description": "Pengaturan akses & password Loker Room per PTK"
+    },
+    "/lampiranChunks/{chunkId}": {
+      "schema": "LampiranChunk",
+      "description": "Koleksi potongan berkas lampiran berukuran besar"
     }
   }
 }

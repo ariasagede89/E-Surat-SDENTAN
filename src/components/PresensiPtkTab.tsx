@@ -53,6 +53,7 @@ import { stripRichTags } from '../utils/richTextUtils';
 import { RichTextField } from './RichTextField';
 import { KalenderKecilInput } from './KalenderKecilPicker';
 import { LokerFilePreview } from './LokerFilePreview';
+import { resolveAttachmentUrl } from '../firebase/firestoreService';
 
 interface PresensiPtkTabProps {
   guruList: Guru[];
@@ -181,6 +182,20 @@ export const PresensiPtkTab: React.FC<PresensiPtkTabProps> = ({
     ukuran?: string;
     pemohon?: string;
   } | null>(null);
+
+  const openBuktiPreview = async (payload: {
+    nama: string;
+    url: string;
+    tipe?: string;
+    ukuran?: string;
+    pemohon?: string;
+  }) => {
+    const resolved = await resolveAttachmentUrl(payload.url);
+    setPreviewBukti({
+      ...payload,
+      url: resolved || payload.url,
+    });
+  };
 
   // Delete confirmation modal
   const [deleteTarget, setDeleteTarget] = useState<SuratKeluar | null>(null);
@@ -879,7 +894,7 @@ export const PresensiPtkTab: React.FC<PresensiPtkTabProps> = ({
                         <button
                           type="button"
                           onClick={() =>
-                            setPreviewBukti({
+                            openBuktiPreview({
                               nama: buktiNama || 'Bukti Surat Ijin',
                               url: buktiUrl,
                               tipe: buktiTipe,
@@ -1069,7 +1084,7 @@ export const PresensiPtkTab: React.FC<PresensiPtkTabProps> = ({
                         <button
                           type="button"
                           onClick={() =>
-                            setPreviewBukti({
+                            openBuktiPreview({
                               nama: sk.lampiranNama || 'Bukti Pendukung',
                               url: sk.lampiranUrl || '',
                               tipe: sk.lampiranTipe,

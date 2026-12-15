@@ -1357,7 +1357,12 @@ export function buildSuratHtml(
   let badanSurat = '';
   let customTtdBlock = '';
 
-  switch (surat.jenisSurat) {
+  const effectiveJenisSurat =
+    data.modeInput === 'upload_dokumen' || data.isManualUpload
+      ? 'surat_eksternal'
+      : surat.jenisSurat;
+
+  switch (effectiveJenisSurat) {
     case 'surat_ijin_guru': {
       const tglMulai = data.tglMulai || surat.tglSurat;
       const tglSelesai = data.tglSelesai || tglMulai;
@@ -1802,6 +1807,53 @@ export function buildSuratHtml(
         fontSize: '12pt',
       });
 
+      const rawAgendaItems: string[] = Array.isArray(data.agendaList)
+        ? data.agendaList.filter((a: string) => stripRichTags(String(a)).trim().length > 0)
+        : stripRichTags(data.acara).trim().length > 0
+          ? (() => {
+              const lines = String(data.acara)
+                .split(/\r?\n/)
+                .map((l) => l.trim())
+                .filter((l) => stripRichTags(l).trim().length > 0);
+              if (lines.length > 1 && lines.every((l) => /^\d+[\.\)]\s+/.test(stripRichTags(l).trim()))) {
+                return lines.map((l) => l.replace(/^\d+[\.\)]\s+/, '').trim());
+              }
+              return [String(data.acara)];
+            })()
+          : [];
+
+      const agendaRowHtml =
+        rawAgendaItems.length === 1
+          ? `
+          <tr>
+            <td style="padding: 1pt 0; vertical-align: top; border: none; line-height: 1.5;">Acara / Agenda</td>
+            <td style="padding: 1pt 0; vertical-align: top; border: none; line-height: 1.5;">:</td>
+            <td style="padding: 1pt 0; vertical-align: top; font-weight: bold; border: none; line-height: 1.5;">${rawAgendaItems[0]}</td>
+          </tr>
+          `
+          : rawAgendaItems.length > 1
+            ? `
+          <tr>
+            <td style="padding: 1pt 0; vertical-align: top; border: none; line-height: 1.5;">Acara / Agenda</td>
+            <td style="padding: 1pt 0; vertical-align: top; border: none; line-height: 1.5;">:</td>
+            <td style="padding: 1pt 0; vertical-align: top; font-weight: bold; border: none; line-height: 1.5;">
+              <table style="width: 100%; border: none; border-collapse: collapse; margin: 0; padding: 0; font-size: 12pt; line-height: 1.5;" border="0" cellpadding="0" cellspacing="0">
+                ${rawAgendaItems
+                  .map(
+                    (ag, idx) => `
+                  <tr>
+                    <td style="width: 18pt; padding: 0; vertical-align: top; font-weight: bold; border: none; line-height: 1.5;">${idx + 1}.</td>
+                    <td style="padding: 0; vertical-align: top; font-weight: bold; border: none; line-height: 1.5;">${ag}</td>
+                  </tr>
+                `
+                  )
+                  .join('')}
+              </table>
+            </td>
+          </tr>
+          `
+            : '';
+
       badanSurat = `
         ${headerUndanganHtml}
 
@@ -1823,13 +1875,7 @@ export function buildSuratHtml(
             <td style="padding: 1pt 0; vertical-align: top; border: none; line-height: 1.5;">:</td>
             <td style="padding: 1pt 0; vertical-align: top; border: none; line-height: 1.5;">${data.tempat || 'Ruang Pertemuan SDN 1 Pekutatan'}</td>
           </tr>
-          ${stripRichTags(data.acara).trim().length > 0 ? `
-          <tr>
-            <td style="padding: 1pt 0; vertical-align: top; border: none; line-height: 1.5;">Acara / Agenda</td>
-            <td style="padding: 1pt 0; vertical-align: top; border: none; line-height: 1.5;">:</td>
-            <td style="padding: 1pt 0; vertical-align: top; font-weight: bold; border: none; line-height: 1.5;">${data.acara}</td>
-          </tr>
-          ` : ''}
+          ${agendaRowHtml}
         </table>
 
         ${data.catatanTambahan ? formatParagrafSuratHtml(`Catatan: ${data.catatanTambahan}`, { fontSize: '12pt', italic: true }) : ''}
@@ -3000,6 +3046,7 @@ export function buildSuratHtml(
     }
 
     case 'surat_eksternal': {
+      const isManualUploadMode = data.modeInput === 'upload_dokumen' || Boolean(data.isManualUpload);
       const lampiranNama = surat.lampiranNama || data.lampiranNama;
       const lampiranUkuran = (surat as any).lampiranUkuran || data.lampiranUkuran;
       const lampiranInfo = lampiranNama
@@ -3012,12 +3059,16 @@ export function buildSuratHtml(
 
       badanSurat = `
         <div style="text-align: center; margin: 10pt 0 12pt 0; line-height: 1.5;">
-          <p style="margin: 0; text-align: center; font-size: 13pt; font-weight: bold; text-decoration: underline; letter-spacing: 0.5px; line-height: 1.5;">LEMBAR PENCATATAN SURAT LAINNYA</p>
+          <p style="margin: 0; text-align: center; font-size: 13pt; font-weight: bold; text-decoration: underline; letter-spacing: 0.5px; line-height: 1.5;">${isManualUploadMode ? 'LEMBAR PENCATATAN SURAT KELUAR (MANUAL)' : 'LEMBAR PENCATATAN SURAT LAINNYA'}</p>
           <p class="nomor-surat" style="margin: 0; text-align: center; font-size: 11pt; line-height: 1.5;">Nomor: ${surat.noSurat}</p>
         </div>
 
         <p class="paragraf-surat" style="text-align: justify; margin: 0; line-height: 1.5; text-indent: 28pt; font-size: 12pt;">
-          Surat ini merupakan naskah dinas keluar resmi yang diterbitkan dan dicatat dalam Buku Agenda Surat Keluar ${schoolNameIsi} untuk kategori Surat Lainnya, dengan rincian data sebagai berikut:
+          ${
+            isManualUploadMode
+              ? `Surat ini merupakan naskah dinas keluar yang dibuat secara manual menggunakan nomor urut resmi sekolah dan tercatat otomatis dalam Buku Agenda serta Arsip Surat Keluar ${schoolNameIsi}, dengan rincian data sebagai berikut:`
+              : `Surat ini merupakan naskah dinas keluar resmi yang diterbitkan dan dicatat dalam Buku Agenda Surat Keluar ${schoolNameIsi} untuk kategori Surat Lainnya, dengan rincian data sebagai berikut:`
+          }
         </p>
 
         <table style="width: 100%; margin: 6pt 0 8pt 0; border: none; border-collapse: collapse; line-height: 1.5; font-size: 12pt;" border="0" cellpadding="0" cellspacing="0">
@@ -3050,7 +3101,7 @@ export function buildSuratHtml(
           <tr>
             <td style="vertical-align: top; border: none; padding: 1.5pt 0;">Keterangan Naskah</td>
             <td style="vertical-align: top; border: none; padding: 1.5pt 0;">:</td>
-            <td style="vertical-align: top; border: none; padding: 1.5pt 0; text-align: justify;">${surat.isiSurat || data.keterangan || 'Naskah surat keluar kategori Surat Lainnya tercatat resmi di buku agenda penomoran surat sekolah.'}</td>
+            <td style="vertical-align: top; border: none; padding: 1.5pt 0; text-align: justify;">${surat.isiSurat || data.keterangan || (isManualUploadMode ? 'Naskah surat dibuat secara manual dengan nomor surat otomatis dan terhubung ke Arsip Surat Keluar.' : 'Naskah surat keluar kategori Surat Lainnya tercatat resmi di buku agenda penomoran surat sekolah.')}</td>
           </tr>
         </table>
 

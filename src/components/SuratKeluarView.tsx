@@ -40,6 +40,8 @@ import {
   ExternalLink,
   Stamp,
   PenTool,
+  Link2,
+  AlertCircle,
 } from 'lucide-react';
 import {
   SuratKeluar,
@@ -93,12 +95,29 @@ import {
 
 import type { AutoNumberEditContext } from './AutoNumberModal';
 
+function normalizeSafeHttpUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^(javascript|data|vbscript|file):/i.test(trimmed)) return null;
+  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.href;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 interface SuratKeluarViewProps {
   suratKeluarList: SuratKeluar[];
   arsipList: ArsipSurat[];
   guruList: Guru[];
   siswaList: Siswa[];
   sekolah: PengaturanSekolah;
+  onUpdateSekolah?: (updated: PengaturanSekolah) => void;
   onAddSuratKeluar: (surat: Omit<SuratKeluar, 'id' | 'createdAt'>) => void;
   onUpdateSuratKeluar: (surat: SuratKeluar) => void;
   onDeleteSuratKeluar: (id: string) => void;
@@ -114,6 +133,18 @@ interface SuratKeluarViewProps {
   } | null;
   onClearSelectedNumber?: () => void;
 }
+
+const DEFAULT_LOKASI_ARSIP: string[] = [
+  'Ordner 2026 / Lemari A',
+  'Lemari Arsip B / Rak 1',
+  'Box File Tata Usaha',
+  'Map Khusus Kepsek',
+];
+
+const LEGACY_AUTO_ARSIP_KETERANGAN_SET = new Set([
+  'Surat dibuat manual dengan nomor otomatis & terhubung otomatis ke Arsip Surat Keluar',
+  'Surat dibuat secara manual menggunakan nomor surat otomatis.',
+]);
 
 // Default konsideran SK
 const defaultSkMenimbangList: SkPointItem[] = [
@@ -550,6 +581,7 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
   guruList,
   siswaList,
   sekolah,
+  onUpdateSekolah,
   onAddSuratKeluar,
   onUpdateSuratKeluar,
   onDeleteSuratKeluar,
@@ -611,7 +643,7 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
   const [undHariTanggal, setUndHariTanggal] = useState('');
   const [undWaktu, setUndWaktu] = useState('09.00 WITA - Selesai');
   const [undTempat, setUndTempat] = useState('Ruang Aula Serbaguna SDN 1 Pekutatan');
-  const [undAcara, setUndAcara] = useState('');
+  const [undAgendaList, setUndAgendaList] = useState<string[]>(['']);
   const [undCatatan, setUndCatatan] = useState('');
   const [undKataPengantar, setUndKataPengantar] = useState(
     'Sehubungan dengan rencana pelaksanaan kegiatan dan evaluasi program pembelajaran sekolah, dengan ini kami mengharap kehadiran Bapak/Ibu/Saudara pada pertemuan dinas yang akan dilaksanakan pada:'
@@ -769,6 +801,19 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
   const [eksternalLampiranTipe, setEksternalLampiranTipe] = useState('');
   const [isUploadingEksternalDoc, setIsUploadingEksternalDoc] = useState(false);
 
+  // 2 Jendela Pilihan setelah Nomor, Tanggal, Tujuan, Status & Perihal:
+  // 'detail' (Isi Detail Surat) | 'upload_dokumen' (Upload Dokumen Surat Manual -> Auto Arsip) | null (belum diklik)
+  const [activeFormWindow, setActiveFormWindow] = useState<'detail' | 'upload_dokumen' | null>(null);
+  const [formWindowError, setFormWindowError] = useState('');
+  const [manualDocNama, setManualDocNama] = useState('');
+  const [manualDocUrl, setManualDocUrl] = useState('');
+  const [manualDocUkuran, setManualDocUkuran] = useState('');
+  const [manualDocTipe, setManualDocTipe] = useState('');
+  const [manualLinkUrl, setManualLinkUrl] = useState('');
+  const [manualLokasiArsip, setManualLokasiArsip] = useState('Ordner 2026 / Lemari A');
+  const [manualKeterangan, setManualKeterangan] = useState('');
+  const [isUploadingManualDoc, setIsUploadingManualDoc] = useState(false);
+
   // Delete Confirmation Modal State
   const [deleteConfirm, setDeleteConfirm] = useState<{
     type: 'surat' | 'arsip';
@@ -792,6 +837,143 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
   const [arsipLampiranUkuran, setArsipLampiranUkuran] = useState('');
   const [arsipLampiranTipe, setArsipLampiranTipe] = useState('');
   const [isUploadingArsipDoc, setIsUploadingArsipDoc] = useState(false);
+
+  // Manajemen Daftar Nama Lokasi Fisik Arsip + Copy No Surat
+  const lokasiArsipOptions = Array.isArray(sekolah.lokasiArsipList)
+    ? sekolah.lokasiArsipList
+    : DEFAULT_LOKASI_ARSIP;
+  const [copiedNoSurat, setCopiedNoSurat] = useState(false);
+  const [showManageLokasiModal, setShowManageLokasiModal] = useState(false);
+  const [newLokasiNama, setNewLokasiNama] = useState('');
+  const [editingLokasiOld, setEditingLokasiOld] = useState<string | null>(null);
+  const [editingLokasiVal, setEditingLokasiVal] = useState('');
+  const [lokasiManageError, setLokasiManageError] = useState('');
+
+  const handleCopyNoSurat = async () => {
+    const text = noSurat.trim();
+    if (!text) return;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setCopiedNoSurat(true);
+      setTimeout(() => setCopiedNoSurat(false), 2000);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        setCopiedNoSurat(true);
+        setTimeout(() => setCopiedNoSurat(false), 2000);
+      } finally {
+        document.body.removeChild(ta);
+      }
+    }
+  };
+
+  const persistLokasiArsipList = (nextList: string[]) => {
+    if (onUpdateSekolah) {
+      onUpdateSekolah({
+        ...sekolah,
+        lokasiArsipList: nextList,
+      });
+    }
+  };
+
+  const handleAddLokasiArsip = () => {
+    const trimmed = newLokasiNama.trim();
+    if (!trimmed) {
+      setLokasiManageError('Nama lokasi fisik tidak boleh kosong.');
+      return;
+    }
+    if (lokasiArsipOptions.some((l) => l.toLowerCase() === trimmed.toLowerCase())) {
+      setLokasiManageError('Nama lokasi fisik tersebut sudah ada di daftar.');
+      return;
+    }
+    const nextList = [...lokasiArsipOptions, trimmed];
+    persistLokasiArsipList(nextList);
+    setNewLokasiNama('');
+    setLokasiManageError('');
+  };
+
+  const handleRenameLokasiArsip = (oldName: string, rawNewName: string) => {
+    const trimmedNew = rawNewName.trim();
+    if (!trimmedNew) {
+      setLokasiManageError('Nama lokasi fisik baru tidak boleh kosong.');
+      return;
+    }
+    if (
+      trimmedNew.toLowerCase() !== oldName.toLowerCase() &&
+      lokasiArsipOptions.some((l) => l.toLowerCase() === trimmedNew.toLowerCase())
+    ) {
+      setLokasiManageError('Nama lokasi fisik tersebut sudah digunakan.');
+      return;
+    }
+
+    const nextList = lokasiArsipOptions.map((l) => (l === oldName ? trimmedNew : l));
+    persistLokasiArsipList(nextList);
+
+    if (oldName !== trimmedNew) {
+      if (onUpdateArsip) {
+        arsipList.forEach((ar) => {
+          if ((ar.lokasiFisik || '').trim() === oldName) {
+            onUpdateArsip({ ...ar, lokasiFisik: trimmedNew });
+          }
+        });
+      }
+      suratKeluarList.forEach((sk) => {
+        if ((sk.tempatArsip || '').trim() === oldName) {
+          onUpdateSuratKeluar({ ...sk, tempatArsip: trimmedNew });
+        }
+      });
+      if (arsipLokasi.trim() === oldName) setArsipLokasi(trimmedNew);
+      if (manualLokasiArsip.trim() === oldName) setManualLokasiArsip(trimmedNew);
+      if (eksternalTempatArsip.trim() === oldName) setEksternalTempatArsip(trimmedNew);
+    }
+
+    setEditingLokasiOld(null);
+    setEditingLokasiVal('');
+    setLokasiManageError('');
+  };
+
+  const handleDeleteLokasiArsip = (targetName: string) => {
+    const nextList = lokasiArsipOptions.filter((l) => l !== targetName);
+    persistLokasiArsipList(nextList);
+
+    if (onUpdateArsip) {
+      arsipList.forEach((ar) => {
+        if ((ar.lokasiFisik || '').trim() === targetName) {
+          onUpdateArsip({ ...ar, lokasiFisik: '' });
+        }
+      });
+    }
+    suratKeluarList.forEach((sk) => {
+      if ((sk.tempatArsip || '').trim() === targetName) {
+        onUpdateSuratKeluar({ ...sk, tempatArsip: '' });
+      }
+    });
+    if (arsipLokasi.trim() === targetName) setArsipLokasi('');
+    if (manualLokasiArsip.trim() === targetName) setManualLokasiArsip('');
+    if (eksternalTempatArsip.trim() === targetName) setEksternalTempatArsip('');
+    if (editingLokasiOld === targetName) {
+      setEditingLokasiOld(null);
+      setEditingLokasiVal('');
+    }
+    setLokasiManageError('');
+  };
 
   // Helper untuk generate nomor otomatis sesuai Permendagri No. 83 Tahun 2022
   const hitungNomorOtomatis = (jenis: JenisSuratKeluar, tglVal: string = tglSurat) => {
@@ -819,6 +1001,7 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
   // Check if opened with pre-selected auto number
   React.useEffect(() => {
     if (initialSelectedNumber) {
+      setEditingId(null);
       setNoSurat(initialSelectedNumber.noSurat);
       setKodeKlasifikasi(initialSelectedNumber.klasifikasi.kode);
       setNamaKlasifikasi(initialSelectedNumber.klasifikasi.uraian);
@@ -828,6 +1011,16 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
           setPerihal(initialSelectedNumber.perihal || 'Surat Lainnya');
         }
       }
+      setActiveFormWindow(null);
+      setFormWindowError('');
+      setManualDocNama('');
+      setManualDocUrl('');
+      setManualDocUkuran('');
+      setManualDocTipe('');
+      setManualLinkUrl('');
+      setManualLokasiArsip(lokasiArsipOptions[0] || '');
+      setManualKeterangan('');
+      setCopiedNoSurat(false);
       setShowFormModal(true);
       if (onClearSelectedNumber) onClearSelectedNumber();
     }
@@ -1538,7 +1731,7 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
     setUndHariTanggal('Senin, 14 September 2026');
     setUndWaktu('09.00 WITA - Selesai');
     setUndTempat('Ruang Pertemuan SDN 1 Pekutatan');
-    setUndAcara('Rapat Koordinasi Evaluasi Pembelajaran');
+    setUndAgendaList(['Rapat Koordinasi Evaluasi Pembelajaran']);
     setUndCatatan('Dimohon hadir tepat waktu.');
     setUndKataPengantar(
       'Sehubungan dengan rencana pelaksanaan kegiatan dan evaluasi program pembelajaran sekolah, dengan ini kami mengharap kehadiran Bapak/Ibu/Saudara pada pertemuan dinas yang akan dilaksanakan pada:'
@@ -1719,6 +1912,17 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
     setEksternalLampiranUkuran('');
     setEksternalLampiranTipe('');
 
+    setActiveFormWindow(null);
+    setFormWindowError('');
+    setManualDocNama('');
+    setManualDocUrl('');
+    setManualDocUkuran('');
+    setManualDocTipe('');
+    setManualLinkUrl('');
+    setManualLokasiArsip(lokasiArsipOptions[0] || '');
+    setManualKeterangan('');
+    setCopiedNoSurat(false);
+
     setShowFormModal(true);
   };
 
@@ -1732,8 +1936,24 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
     setTujuan(sk.tujuan);
     setPerihal(sk.perihal);
     setStatus(sk.status);
+    setFormWindowError('');
 
     const d = sk.dataKhusus || {};
+    const isManualMode =
+      d.modeInput === 'upload_dokumen' ||
+      Boolean(d.isManualUpload) ||
+      (sk.jenisSurat === 'surat_eksternal' && Boolean(sk.lampiranUrl || d.lampiranUrl));
+    setActiveFormWindow(isManualMode ? 'upload_dokumen' : 'detail');
+
+    const rawExistingUrl = sk.lampiranUrl || d.lampiranUrl || '';
+    const existingIsHttpLink = /^https?:\/\//i.test(String(rawExistingUrl).trim());
+    setManualDocNama(sk.lampiranNama || d.lampiranNama || '');
+    setManualDocUrl(existingIsHttpLink ? '' : rawExistingUrl);
+    setManualDocUkuran(sk.lampiranUkuran || d.lampiranUkuran || '');
+    setManualDocTipe(sk.lampiranTipe || d.lampiranTipe || '');
+    setManualLinkUrl(existingIsHttpLink ? String(rawExistingUrl).trim() : '');
+    setManualLokasiArsip(sk.tempatArsip || d.tempatArsip || 'Ordner 2026 / Lemari A');
+    setManualKeterangan(d.keteranganManual || d.keterangan || sk.isiSurat || '');
     if (sk.jenisSurat === 'surat_ijin_guru') {
       setIjinNamaGuru(d.namaGuru || '');
       setIjinNipGuru(d.nipGuru || '');
@@ -1782,7 +2002,24 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
       setUndHariTanggal(d.hariTanggal || '');
       setUndWaktu(d.waktu || '');
       setUndTempat(d.tempat || '');
-      setUndAcara(d.acara || '');
+      if (Array.isArray(d.agendaList) && d.agendaList.length > 0) {
+        setUndAgendaList(d.agendaList);
+      } else if (d.acara && stripRichTags(String(d.acara)).trim().length > 0) {
+        const rawAcaraLines = String(d.acara)
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter((l) => stripRichTags(l).trim().length > 0);
+        if (
+          rawAcaraLines.length > 1 &&
+          rawAcaraLines.every((l) => /^\d+[\.\)]\s+/.test(stripRichTags(l).trim()))
+        ) {
+          setUndAgendaList(rawAcaraLines.map((l) => l.replace(/^\d+[\.\)]\s+/, '').trim()));
+        } else {
+          setUndAgendaList([String(d.acara)]);
+        }
+      } else {
+        setUndAgendaList(['']);
+      }
       setUndCatatan(d.catatanTambahan || '');
       setUndKataPengantar(
         d.kataPengantar ||
@@ -2061,6 +2298,157 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
   const handleSaveSurat = (e: React.FormEvent) => {
     e.preventDefault();
 
+    if (!activeFormWindow) {
+      setFormWindowError(
+        'Silakan klik salah satu jendela pilihan terlebih dahulu: "Isi Detail Surat" atau "Upload Dokumen Surat".'
+      );
+      return;
+    }
+
+    if (activeFormWindow === 'upload_dokumen') {
+      let finalLampiranNama = manualDocNama.trim();
+      let finalLampiranUrl = manualDocUrl;
+      let finalLampiranUkuran = manualDocUkuran;
+      let finalLampiranTipe = manualDocTipe;
+
+      if (!finalLampiranUrl && manualLinkUrl.trim()) {
+        const normalizedLink = normalizeSafeHttpUrl(manualLinkUrl);
+        if (!normalizedLink) {
+          setFormWindowError(
+            'Format Link URL dokumen tidak valid. Gunakan tautan yang diawali https:// atau http://'
+          );
+          return;
+        }
+        finalLampiranUrl = normalizedLink;
+        finalLampiranNama = finalLampiranNama || 'Link Dokumen Surat';
+        finalLampiranUkuran = 'Tautan URL';
+        finalLampiranTipe = 'link';
+      }
+
+      const resolvedKepsek = resolveKepalaSekolahData(sekolah, guruList);
+      const lokasiArsipFinal = manualLokasiArsip.trim();
+      const ketFinal = manualKeterangan.trim();
+      const labelKategoriMap: Record<JenisSuratKeluar, string> = {
+        surat_ijin_guru: 'Surat Ijin Guru',
+        surat_keterangan: 'Surat Keterangan',
+        surat_undangan: 'Surat Undangan Dinas',
+        surat_keputusan: 'Surat Keputusan (SK)',
+        surat_tugas: 'Surat Tugas (SPT)',
+        surat_pengantar: 'Surat Pengantar',
+        surat_rekomendasi: 'Surat Rekomendasi',
+        surat_permohonan: 'Surat Permohonan',
+        surat_eksternal: 'Surat Lainnya',
+      };
+      const kategoriArsip = labelKategoriMap[jenisSurat] || 'Surat Keluar';
+
+      const manualDataKhusus: Record<string, any> = {
+        modeInput: 'upload_dokumen',
+        isManualUpload: true,
+        keteranganManual: ketFinal,
+        keterangan: ketFinal,
+        tempatArsip: lokasiArsipFinal,
+        lampiranNama: finalLampiranNama,
+        lampiranUkuran: finalLampiranUkuran,
+        lampiranTipe: finalLampiranTipe,
+        pangkatPenandatangan: resolvedKepsek.pangkat,
+        pangkatKepalaSekolah: resolvedKepsek.pangkat,
+      };
+
+      const existingSurat = editingId ? suratKeluarList.find((s) => s.id === editingId) : undefined;
+      if (existingSurat) {
+        onUpdateSuratKeluar({
+          ...existingSurat,
+          jenisSurat,
+          noSurat,
+          kodeKlasifikasi,
+          namaKlasifikasi,
+          tglSurat,
+          tujuan,
+          perihal,
+          isiSurat: ketFinal,
+          dataKhusus: manualDataKhusus,
+          tempatArsip: lokasiArsipFinal,
+          lampiranNama: finalLampiranNama,
+          lampiranUrl: finalLampiranUrl,
+          lampiranUkuran: finalLampiranUkuran,
+          lampiranTipe: finalLampiranTipe,
+          status,
+          penandatangan: resolvedKepsek.nama,
+          nipPenandatangan: resolvedKepsek.nip,
+          jabatanPenandatangan: resolvedKepsek.jabatan,
+        });
+      } else {
+        onAddSuratKeluar({
+          jenisSurat,
+          noSurat,
+          kodeKlasifikasi,
+          namaKlasifikasi,
+          tglSurat,
+          tujuan,
+          perihal,
+          isiSurat: ketFinal,
+          dataKhusus: manualDataKhusus,
+          tempatArsip: lokasiArsipFinal,
+          lampiranNama: finalLampiranNama,
+          lampiranUrl: finalLampiranUrl,
+          lampiranUkuran: finalLampiranUkuran,
+          lampiranTipe: finalLampiranTipe,
+          status,
+          penandatangan: resolvedKepsek.nama,
+          nipPenandatangan: resolvedKepsek.nip,
+          jabatanPenandatangan: resolvedKepsek.jabatan,
+        });
+      }
+
+      // Sinkron otomatis ke menu Arsip Surat Keluar (tanpa keterangan bawaan)
+      const matchedArsip = arsipList.find(
+        (a) =>
+          a.noSurat.trim() === noSurat.trim() ||
+          (existingSurat && a.noSurat.trim() === existingSurat.noSurat.trim())
+      );
+
+      if (matchedArsip && onUpdateArsip) {
+        const cleanedExistingKet = LEGACY_AUTO_ARSIP_KETERANGAN_SET.has((matchedArsip.keterangan || '').trim())
+          ? ''
+          : matchedArsip.keterangan;
+        onUpdateArsip({
+          ...matchedArsip,
+          noSurat,
+          kodeKlasifikasi,
+          perihal: stripRichTags(perihal),
+          tujuan: stripRichTags(tujuan),
+          tglSurat,
+          lokasiFisik: lokasiArsipFinal,
+          kategori: kategoriArsip,
+          keterangan: ketFinal || cleanedExistingKet || '',
+          lampiranNama: finalLampiranNama,
+          lampiranUrl: finalLampiranUrl,
+          lampiranUkuran: finalLampiranUkuran,
+          lampiranTipe: finalLampiranTipe,
+        });
+      } else {
+        onAddArsip({
+          noSurat,
+          kodeKlasifikasi,
+          perihal: stripRichTags(perihal),
+          tujuan: stripRichTags(tujuan),
+          tglSurat,
+          tglArsip: new Date().toISOString().slice(0, 10),
+          lokasiFisik: lokasiArsipFinal,
+          kategori: kategoriArsip,
+          keterangan: ketFinal,
+          lampiranNama: finalLampiranNama,
+          lampiranUrl: finalLampiranUrl,
+          lampiranUkuran: finalLampiranUkuran,
+          lampiranTipe: finalLampiranTipe,
+        });
+      }
+
+      setFormWindowError('');
+      setShowFormModal(false);
+      return;
+    }
+
     let finalTujuan = tujuan;
     let finalPerihal = perihal;
     let dataKhusus: any = {};
@@ -2116,11 +2504,21 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
     } else if (jenisSurat === 'surat_undangan') {
       const cleanTujuan = undTujuanList.map((t) => t.trim()).filter(Boolean);
       const activeTujuanList = cleanTujuan.length > 0 ? cleanTujuan : [tujuan || 'Dewan Guru SDN 1 Pekutatan'];
+      const cleanAgenda = undAgendaList
+        .map((a) => a.trim())
+        .filter((a) => stripRichTags(a).trim().length > 0);
+      const serializedAcara =
+        cleanAgenda.length === 0
+          ? ''
+          : cleanAgenda.length === 1
+            ? cleanAgenda[0]
+            : cleanAgenda.map((a, idx) => `${idx + 1}. ${a}`).join('\n');
       dataKhusus = {
         hariTanggal: undHariTanggal,
         waktu: undWaktu,
         tempat: undTempat,
-        acara: undAcara,
+        acara: serializedAcara,
+        agendaList: cleanAgenda,
         catatanTambahan: undCatatan,
         kataPengantar: undKataPengantar,
         kalimatPenutup: undKalimatPenutup,
@@ -2325,7 +2723,7 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
         keterangan: eksternalKeterangan || '',
         tempatArsip: eksternalTempatArsip || '',
         lampiranNama: eksternalLampiranNama || '',
-        lampiranUrl: eksternalLampiranUrl || '',
+        lampiranUrl: '',
         lampiranUkuran: eksternalLampiranUkuran || '',
         lampiranTipe: eksternalLampiranTipe || '',
       };
@@ -2334,6 +2732,7 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
     const resolvedKepsek = resolveKepalaSekolahData(sekolah, guruList);
     const finalDataKhusus = {
       ...dataKhusus,
+      modeInput: 'detail',
       pangkatPenandatangan: resolvedKepsek.pangkat,
       pangkatKepalaSekolah: resolvedKepsek.pangkat,
     };
@@ -2352,10 +2751,10 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
           perihal: finalPerihal,
           dataKhusus: finalDataKhusus,
           tempatArsip: jenisSurat === 'surat_eksternal' ? eksternalTempatArsip : existing.tempatArsip,
-          lampiranNama: jenisSurat === 'surat_eksternal' ? (eksternalLampiranNama || undefined) : existing.lampiranNama,
-          lampiranUrl: jenisSurat === 'surat_eksternal' ? (eksternalLampiranUrl || undefined) : existing.lampiranUrl,
-          lampiranUkuran: jenisSurat === 'surat_eksternal' ? (eksternalLampiranUkuran || undefined) : existing.lampiranUkuran,
-          lampiranTipe: jenisSurat === 'surat_eksternal' ? (eksternalLampiranTipe || undefined) : existing.lampiranTipe,
+          lampiranNama: jenisSurat === 'surat_eksternal' ? (eksternalLampiranNama || '') : (existing.lampiranNama || ''),
+          lampiranUrl: jenisSurat === 'surat_eksternal' ? (eksternalLampiranUrl || '') : (existing.lampiranUrl || ''),
+          lampiranUkuran: jenisSurat === 'surat_eksternal' ? (eksternalLampiranUkuran || '') : (existing.lampiranUkuran || ''),
+          lampiranTipe: jenisSurat === 'surat_eksternal' ? (eksternalLampiranTipe || '') : (existing.lampiranTipe || ''),
           status,
           penandatangan: resolvedKepsek.nama,
           nipPenandatangan: resolvedKepsek.nip,
@@ -2372,11 +2771,11 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
         tujuan: finalTujuan,
         perihal: finalPerihal,
         dataKhusus: finalDataKhusus,
-        tempatArsip: jenisSurat === 'surat_eksternal' ? eksternalTempatArsip : undefined,
-        lampiranNama: jenisSurat === 'surat_eksternal' ? (eksternalLampiranNama || undefined) : undefined,
-        lampiranUrl: jenisSurat === 'surat_eksternal' ? (eksternalLampiranUrl || undefined) : undefined,
-        lampiranUkuran: jenisSurat === 'surat_eksternal' ? (eksternalLampiranUkuran || undefined) : undefined,
-        lampiranTipe: jenisSurat === 'surat_eksternal' ? (eksternalLampiranTipe || undefined) : undefined,
+        tempatArsip: jenisSurat === 'surat_eksternal' ? eksternalTempatArsip : '',
+        lampiranNama: jenisSurat === 'surat_eksternal' ? (eksternalLampiranNama || '') : '',
+        lampiranUrl: jenisSurat === 'surat_eksternal' ? (eksternalLampiranUrl || '') : '',
+        lampiranUkuran: jenisSurat === 'surat_eksternal' ? (eksternalLampiranUkuran || '') : '',
+        lampiranTipe: jenisSurat === 'surat_eksternal' ? (eksternalLampiranTipe || '') : '',
         status,
         penandatangan: resolvedKepsek.nama,
         nipPenandatangan: resolvedKepsek.nip,
@@ -2397,8 +2796,12 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
       setArsipTglSurat(existingArsip.tglSurat);
       setArsipTglArsip(existingArsip.tglArsip || new Date().toISOString().slice(0, 10));
       setArsipKategori(existingArsip.kategori || 'Surat Keluar');
-      setArsipLokasi(existingArsip.lokasiFisik || 'Ordner 2026 / Lemari A');
-      setArsipKeterangan(existingArsip.keterangan || '');
+      setArsipLokasi(existingArsip.lokasiFisik ?? '');
+      setArsipKeterangan(
+        LEGACY_AUTO_ARSIP_KETERANGAN_SET.has((existingArsip.keterangan || '').trim())
+          ? ''
+          : existingArsip.keterangan || ''
+      );
       setArsipLampiranNama(existingArsip.lampiranNama || '');
       setArsipLampiranUrl(existingArsip.lampiranUrl || '');
       setArsipLampiranUkuran(existingArsip.lampiranUkuran || '');
@@ -2412,7 +2815,7 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
       setArsipTglSurat(sk.tglSurat);
       setArsipTglArsip(new Date().toISOString().slice(0, 10));
       setArsipKategori(sk.jenisSurat.replace(/_/g, ' ').toUpperCase());
-      setArsipLokasi('Ordner 2026 / Lemari A Rak 2');
+      setArsipLokasi(sk.tempatArsip || lokasiArsipOptions[0] || '');
       setArsipKeterangan('Arsip resmi salinan SDN 1 Pekutatan');
       setArsipLampiranNama(sk.lampiranNama || '');
       setArsipLampiranUrl(sk.lampiranUrl || '');
@@ -2432,7 +2835,7 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
       setArsipTglSurat(today);
       setArsipTglArsip(today);
       setArsipKategori('Surat Keluar');
-      setArsipLokasi('Ordner 2026 / Rak B');
+      setArsipLokasi(lokasiArsipOptions[0] || '');
       setArsipKeterangan('');
       setArsipLampiranNama('');
       setArsipLampiranUrl('');
@@ -2463,10 +2866,10 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
           lokasiFisik: arsipLokasi,
           kategori: arsipKategori,
           keterangan: arsipKeterangan,
-          lampiranNama: arsipLampiranNama || undefined,
-          lampiranUrl: arsipLampiranUrl || undefined,
-          lampiranUkuran: arsipLampiranUkuran || undefined,
-          lampiranTipe: arsipLampiranTipe || undefined,
+          lampiranNama: arsipLampiranNama || '',
+          lampiranUrl: arsipLampiranUrl || '',
+          lampiranUkuran: arsipLampiranUkuran || '',
+          lampiranTipe: arsipLampiranTipe || '',
         });
       }
     } else {
@@ -2480,10 +2883,10 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
         lokasiFisik: arsipLokasi,
         kategori: arsipKategori,
         keterangan: arsipKeterangan,
-        lampiranNama: arsipLampiranNama || undefined,
-        lampiranUrl: arsipLampiranUrl || undefined,
-        lampiranUkuran: arsipLampiranUkuran || undefined,
-        lampiranTipe: arsipLampiranTipe || undefined,
+        lampiranNama: arsipLampiranNama || '',
+        lampiranUrl: arsipLampiranUrl || '',
+        lampiranUkuran: arsipLampiranUkuran || '',
+        lampiranTipe: arsipLampiranTipe || '',
       });
     }
 
@@ -2693,6 +3096,11 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
                                 <span>{Array.isArray(sk.dataKhusus?.lampiranList) && sk.dataKhusus.lampiranList.length > 1 ? `${sk.dataKhusus.lampiranList.length} Lampiran` : 'Terlampir'}</span>
                               </span>
                             )}
+                            {sk.dataKhusus?.modeInput === 'upload_dokumen' && (
+                              <span className="text-[9px] font-semibold text-indigo-800 bg-indigo-50 px-1.5 py-0.2 rounded border border-indigo-200">
+                                Manual • Terarsip
+                              </span>
+                            )}
                           </span>
                           <span className="font-mono text-[11px] font-bold text-slate-900 block mt-0.5">
                             {sk.noSurat}
@@ -2833,13 +3241,28 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
                 Pencatatan penataan fisik di lemari, rak, box ordner, serta data ringkas dokumen
               </p>
             </div>
-            <button
-              onClick={() => handleOpenArsipModal()}
-              className="px-4 py-2 bg-indigo-700 hover:bg-indigo-600 text-white font-semibold text-xs sm:text-sm rounded-xl shadow-xs flex items-center gap-1.5 transition-colors self-start sm:self-auto"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Tambah Arsip Baru</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+              <button
+                type="button"
+                onClick={() => {
+                  setLokasiManageError('');
+                  setEditingLokasiOld(null);
+                  setShowManageLokasiModal(true);
+                }}
+                className="px-3.5 py-2 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-semibold text-xs sm:text-sm rounded-xl shadow-2xs flex items-center gap-1.5 transition-colors cursor-pointer"
+                title="Tambah, ubah, atau hapus daftar nama lokasi fisik penyimpanan arsip"
+              >
+                <Settings2 className="w-4 h-4 text-amber-700" />
+                <span>Kelola Lokasi Fisik ({lokasiArsipOptions.length})</span>
+              </button>
+              <button
+                onClick={() => handleOpenArsipModal()}
+                className="px-4 py-2 bg-indigo-700 hover:bg-indigo-600 text-white font-semibold text-xs sm:text-sm rounded-xl shadow-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Tambah Arsip Baru</span>
+              </button>
+            </div>
           </div>
 
           <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
@@ -2898,7 +3321,7 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
                         <p className="text-[11px] text-slate-600 mt-0.5">
                           Tujuan: <span className="font-medium">{stripRichTags(ar.tujuan) || '-'}</span>
                         </p>
-                        {ar.keterangan && (
+                        {ar.keterangan && !LEGACY_AUTO_ARSIP_KETERANGAN_SET.has(ar.keterangan.trim()) && (
                           <p className="text-[10px] text-slate-500 italic mt-0.5">
                             {ar.keterangan}
                           </p>
@@ -2940,6 +3363,8 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
                                     });
                                   } catch (err: any) {
                                     alert(err.message || 'Gagal membaca file');
+                                  } finally {
+                                    e.target.value = '';
                                   }
                                 }}
                               />
@@ -2954,9 +3379,13 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
                         </div>
                       </td>
                       <td className="py-2.5 px-3">
-                        <span className="inline-block bg-amber-50 text-amber-900 border border-amber-200 px-2 py-0.5 rounded-md text-[10.5px] font-medium">
-                          {ar.lokasiFisik}
-                        </span>
+                        {ar.lokasiFisik && ar.lokasiFisik.trim() ? (
+                          <span className="inline-block bg-amber-50 text-amber-900 border border-amber-200 px-2 py-0.5 rounded-md text-[10.5px] font-medium">
+                            {ar.lokasiFisik}
+                          </span>
+                        ) : (
+                          <span className="text-[10.5px] text-slate-400 italic">Belum ditentukan</span>
+                        )}
                       </td>
                       <td className="py-2.5 px-3 text-center whitespace-nowrap">
                         <div className="flex items-center justify-center gap-1">
@@ -3283,7 +3712,361 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
                 </div>
               )}
 
-              {/* ISIAN KHUSUS BERDASARKAN JENIS SURAT */}
+              {/* PILIHAN 2 JENDELA LANJUTAN (MUNCUL SETELAH DIKLIK) */}
+              <div className="space-y-3 pt-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="block font-bold text-slate-800 text-xs sm:text-sm uppercase tracking-wide">
+                    Pilih Jendela Pengisian Surat Keluar:
+                  </label>
+                  <span className="text-[11px] text-slate-500">
+                    Klik salah satu jendela di bawah untuk membuka isian
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {/* JENDELA 1: ISI DETAIL SURAT */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFormWindowError('');
+                      setActiveFormWindow((prev) => (prev === 'detail' ? null : 'detail'));
+                    }}
+                    className={`p-4 rounded-xl border-2 text-left transition-all cursor-pointer flex items-start gap-3 ${
+                      activeFormWindow === 'detail'
+                        ? 'bg-emerald-50 border-emerald-600 shadow-sm ring-2 ring-emerald-600/20'
+                        : 'bg-white border-slate-200 hover:border-emerald-400 hover:bg-emerald-50/30'
+                    }`}
+                  >
+                    <div
+                      className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                        activeFormWindow === 'detail'
+                          ? 'bg-emerald-700 text-white'
+                          : 'bg-emerald-100 text-emerald-700'
+                      }`}
+                    >
+                      <FileText className="w-5 h-5" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-sm text-slate-900">
+                          1. Isi Detail Surat
+                        </span>
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                            activeFormWindow === 'detail'
+                              ? 'bg-emerald-700 text-white'
+                              : 'bg-slate-100 text-slate-600'
+                          }`}
+                        >
+                          {activeFormWindow === 'detail' ? 'Terbuka' : 'Klik untuk Buka'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                        Lengkapi format &amp; isi naskah surat resmi langsung di sistem (siap pratinjau, cetak PDF, dan MS Word).
+                      </p>
+                    </div>
+                  </button>
+
+                  {/* JENDELA 2: UPLOAD DOKUMEN SURAT (MANUAL -> OTOMATIS KE ARSIP) */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFormWindowError('');
+                      setActiveFormWindow((prev) =>
+                        prev === 'upload_dokumen' ? null : 'upload_dokumen'
+                      );
+                    }}
+                    className={`p-4 rounded-xl border-2 text-left transition-all cursor-pointer flex items-start gap-3 ${
+                      activeFormWindow === 'upload_dokumen'
+                        ? 'bg-indigo-50 border-indigo-600 shadow-sm ring-2 ring-indigo-600/20'
+                        : 'bg-white border-slate-200 hover:border-indigo-400 hover:bg-indigo-50/30'
+                    }`}
+                  >
+                    <div
+                      className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                        activeFormWindow === 'upload_dokumen'
+                          ? 'bg-indigo-700 text-white'
+                          : 'bg-indigo-100 text-indigo-700'
+                      }`}
+                    >
+                      <Upload className="w-5 h-5" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-sm text-slate-900">
+                          2. Upload Dokumen Surat
+                        </span>
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                            activeFormWindow === 'upload_dokumen'
+                              ? 'bg-indigo-700 text-white'
+                              : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                          }`}
+                        >
+                          {activeFormWindow === 'upload_dokumen' ? 'Terbuka' : 'Terhubung ke Arsip'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                        Digunakan jika hanya mengambil no. surat otomatis &amp; membuat surat manual. Tersimpan otomatis ke Arsip Surat Keluar.
+                      </p>
+                    </div>
+                  </button>
+                </div>
+
+                {formWindowError && (
+                  <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{formWindowError}</span>
+                  </div>
+                )}
+
+                {!activeFormWindow && (
+                  <div className="p-4 rounded-xl bg-slate-50 border border-dashed border-slate-300 text-center text-xs text-slate-500">
+                    Klik jendela <strong>&quot;1. Isi Detail Surat&quot;</strong> atau <strong>&quot;2. Upload Dokumen Surat&quot;</strong> di atas untuk menampilkan formulir isian.
+                  </div>
+                )}
+              </div>
+
+              {/* JENDELA 2 CONTENT: UPLOAD DOKUMEN SURAT (MANUAL + OTOMATIS ARSIP) */}
+              {activeFormWindow === 'upload_dokumen' && (
+                <div className="p-4 sm:p-5 bg-indigo-50/40 border-2 border-indigo-200 rounded-xl space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-indigo-200">
+                    <div className="flex items-center gap-2 text-indigo-950 font-bold text-xs sm:text-sm uppercase tracking-wide">
+                      <Archive className="w-4 h-4 text-indigo-700" />
+                      <span>Upload Dokumen Surat (Pembuatan Manual &amp; Arsip Otomatis)</span>
+                    </div>
+                    <span className="text-[11px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-200 px-2.5 py-0.5 rounded-full flex items-center gap-1">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Otomatis Masuk ke Arsip Surat Keluar</span>
+                    </span>
+                  </div>
+
+                  {/* Upload File atau Link URL */}
+                  <div className="p-3.5 bg-white border border-slate-200 rounded-xl space-y-3">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                        <Paperclip className="w-4 h-4 text-indigo-700" />
+                        <span>Upload File Dokumen Surat Manual / Scan PDF</span>
+                      </label>
+                      <span className="text-[10px] font-semibold bg-slate-100 text-slate-600 px-2 py-0.5 rounded-md">
+                        PDF, Word, Gambar, atau Link URL
+                      </span>
+                    </div>
+
+                    {manualDocUrl || manualDocNama ? (
+                      <div className="flex items-center justify-between p-2.5 bg-indigo-50/50 border border-indigo-200 rounded-lg gap-2">
+                        <div className="flex items-center gap-2 overflow-hidden">
+                          <div className="w-8 h-8 rounded-lg bg-indigo-100 text-indigo-800 flex items-center justify-center shrink-0">
+                            <FileText className="w-4 h-4" />
+                          </div>
+                          <div className="overflow-hidden">
+                            <p
+                              className="text-xs font-bold text-slate-800 truncate max-w-[220px] sm:max-w-md"
+                              title={manualDocNama}
+                            >
+                              {manualDocNama || 'Dokumen Surat Terlampir'}
+                            </p>
+                            <p className="text-[10px] text-slate-500">
+                              {manualDocUkuran || 'Berkas Terlampir'}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openOrDownloadDocument(
+                                manualDocNama || 'Dokumen_Surat_Keluar',
+                                manualDocUrl
+                              )
+                            }
+                            className="px-2.5 py-1 text-xs font-semibold bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg transition-colors flex items-center gap-1 cursor-pointer"
+                            title="Buka / Unduh Dokumen"
+                          >
+                            <Eye className="w-3.5 h-3.5 text-indigo-700" />
+                            <span>Lihat</span>
+                          </button>
+                          <label className="px-2.5 py-1 text-xs font-semibold bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg transition-colors cursor-pointer flex items-center gap-1">
+                            <Upload className="w-3.5 h-3.5 text-indigo-700" />
+                            <span>Ganti</span>
+                            <input
+                              type="file"
+                              accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.webp"
+                              disabled={isUploadingManualDoc}
+                              className="hidden"
+                              onChange={async (e) => {
+                                const file = e.target.files?.[0];
+                                if (!file) return;
+                                try {
+                                  setIsUploadingManualDoc(true);
+                                  setFormWindowError('');
+                                  const res = await readFileAsDataUrl(file);
+                                  setManualDocNama(res.name);
+                                  setManualDocUrl(res.url);
+                                  setManualDocUkuran(res.size);
+                                  setManualDocTipe(res.type);
+                                  setManualLinkUrl('');
+                                } catch (err: any) {
+                                  setFormWindowError(err?.message || 'Gagal membaca file dokumen.');
+                                } finally {
+                                  setIsUploadingManualDoc(false);
+                                  e.target.value = '';
+                                }
+                              }}
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setManualDocNama('');
+                              setManualDocUrl('');
+                              setManualDocUkuran('');
+                              setManualDocTipe('');
+                            }}
+                            className="p-1 text-rose-500 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                            title="Hapus Dokumen"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <label className="flex flex-col items-center justify-center border-2 border-dashed border-slate-300 hover:border-indigo-500 hover:bg-indigo-50/30 rounded-xl p-4 cursor-pointer transition-colors bg-slate-50/50">
+                        <Upload className="w-6 h-6 text-indigo-500 mb-1.5" />
+                        <span className="text-xs font-bold text-slate-800">
+                          {isUploadingManualDoc
+                            ? 'Memproses dokumen...'
+                            : 'Klik untuk Pilih / Upload Dokumen Surat'}
+                        </span>
+                        <span className="text-[11px] text-slate-500 mt-0.5 text-center">
+                          PDF, Word (.doc/.docx), Excel, atau Foto/Scan Surat (Opsional jika menggunakan link atau menyusul)
+                        </span>
+                        <input
+                          type="file"
+                          accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.webp"
+                          disabled={isUploadingManualDoc}
+                          className="hidden"
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            try {
+                              setIsUploadingManualDoc(true);
+                              setFormWindowError('');
+                              const res = await readFileAsDataUrl(file);
+                              setManualDocNama(res.name);
+                              setManualDocUrl(res.url);
+                              setManualDocUkuran(res.size);
+                              setManualDocTipe(res.type);
+                              setManualLinkUrl('');
+                            } catch (err: any) {
+                              setFormWindowError(err?.message || 'Gagal membaca file dokumen.');
+                            } finally {
+                              setIsUploadingManualDoc(false);
+                              e.target.value = '';
+                            }
+                          }}
+                        />
+                      </label>
+                    )}
+
+                    {/* Atau Masukkan Link URL */}
+                    {!manualDocUrl && (
+                      <div className="pt-1">
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1 flex items-center gap-1">
+                          <Link2 className="w-3.5 h-3.5 text-indigo-600" />
+                          <span>Atau Masukkan Link URL Dokumen (Google Drive / Cloud):</span>
+                        </label>
+                        <input
+                          type="text"
+                          value={manualLinkUrl}
+                          onChange={(e) => {
+                            setFormWindowError('');
+                            setManualLinkUrl(e.target.value);
+                          }}
+                          placeholder="https://drive.google.com/file/d/..."
+                          className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs bg-white focus:ring-2 focus:ring-indigo-600 focus:outline-none"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Lokasi Fisik Arsip */}
+                  <div className="p-3.5 bg-white border border-slate-200 rounded-xl space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                        <Archive className="w-4 h-4 text-indigo-700" />
+                        <span>Lokasi Penyimpanan Fisik (Arsip Surat Keluar)</span>
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLokasiManageError('');
+                          setEditingLokasiOld(null);
+                          setShowManageLokasiModal(true);
+                        }}
+                        className="text-[11px] font-bold text-indigo-700 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-2.5 py-0.5 rounded-md flex items-center gap-1 transition-colors cursor-pointer"
+                      >
+                        <Settings2 className="w-3 h-3" />
+                        <span>Kelola Lokasi</span>
+                      </button>
+                    </div>
+                    {lokasiArsipOptions.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {lokasiArsipOptions.map((lokasi) => (
+                          <button
+                            key={lokasi}
+                            type="button"
+                            onClick={() => setManualLokasiArsip(lokasi)}
+                            className={`px-2.5 py-1 text-[11px] rounded-lg border font-medium transition-all cursor-pointer ${
+                              manualLokasiArsip === lokasi
+                                ? 'bg-indigo-700 text-white border-indigo-700 shadow-2xs'
+                                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                            }`}
+                          >
+                            {lokasi}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={manualLokasiArsip}
+                        onChange={(e) => setManualLokasiArsip(e.target.value)}
+                        placeholder="Pilih lokasi di atas atau ketik nama lokasi fisik..."
+                        className="flex-1 bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs font-semibold text-slate-800 focus:bg-white focus:ring-1 focus:ring-indigo-600 focus:outline-none"
+                      />
+                      {manualLokasiArsip && (
+                        <button
+                          type="button"
+                          onClick={() => setManualLokasiArsip('')}
+                          className="px-2.5 py-2 text-[11px] font-semibold text-rose-600 hover:bg-rose-50 border border-rose-200 rounded-lg transition-colors cursor-pointer"
+                          title="Kosongkan lokasi fisik"
+                        >
+                          Hapus
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Catatan / Keterangan Tambahan */}
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Keterangan / Catatan Arsip <span className="text-slate-400 font-normal">(Opsional)</span>
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={manualKeterangan}
+                      onChange={(e) => setManualKeterangan(e.target.value)}
+                      placeholder="Contoh: Surat dibuat manual menggunakan MS Word dan sudah ditandatangani Kepala Sekolah..."
+                      className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs bg-white focus:ring-2 focus:ring-indigo-600 focus:outline-none"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* JENDELA 1 CONTENT: ISIAN KHUSUS BERDASARKAN JENIS SURAT */}
+              {activeFormWindow === 'detail' && (
               <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
                 {/* 1. SURAT PERMOHONAN TIDAK MASUK SEKOLAH (IJIN GURU) */}
                 {jenisSurat === 'surat_ijin_guru' && (
@@ -4271,16 +5054,66 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
                       />
                     </div>
 
-                    <div>
-                      <label className="block font-semibold text-slate-700 mb-1">
-                        Agenda / Acara <span className="text-slate-400 font-normal">(Opsional)</span>
-                      </label>
-                      <RichTextField
-                        multiline={false}
-                        placeholder="Kosongkan jika tidak ingin menampilkan baris Acara / Agenda di surat"
-                        value={undAcara}
-                        onChange={setUndAcara}
-                      />
+                    {/* Daftar Agenda / Acara (Bisa Lebih dari 1 Agenda) */}
+                    <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2.5">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div>
+                          <label className="font-bold text-xs text-slate-800 uppercase tracking-wide">
+                            Agenda / Acara <span className="text-slate-400 font-normal normal-case">(Opsional)</span>
+                          </label>
+                          <span className="ml-2 text-[11px] bg-emerald-100 text-emerald-800 font-bold px-2 py-0.5 rounded-full">
+                            {undAgendaList.filter((a) => stripRichTags(a).trim().length > 0).length} Agenda
+                          </span>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => setUndAgendaList([...undAgendaList, ''])}
+                          className="text-xs bg-emerald-700 hover:bg-emerald-600 text-white font-semibold px-2.5 py-1 rounded-lg flex items-center gap-1 shadow-xs transition-colors self-start sm:self-auto"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Tambah Agenda</span>
+                        </button>
+                      </div>
+
+                      <div className="space-y-2">
+                        {undAgendaList.map((agendaItem, idx) => (
+                          <div key={idx} className="flex items-start gap-2">
+                            <span className="text-xs font-mono font-bold text-slate-400 w-6 text-center pt-2.5">
+                              {idx + 1}.
+                            </span>
+                            <div className="flex-1 min-w-0">
+                              <RichTextField
+                                multiline={false}
+                                placeholder={
+                                  idx === 0
+                                    ? 'Kosongkan jika tidak ingin menampilkan baris Acara / Agenda di surat'
+                                    : `Tuliskan agenda ke-${idx + 1}...`
+                                }
+                                value={agendaItem}
+                                onChange={(val) => {
+                                  const updated = [...undAgendaList];
+                                  updated[idx] = val;
+                                  setUndAgendaList(updated);
+                                }}
+                              />
+                            </div>
+                            {undAgendaList.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => setUndAgendaList(undAgendaList.filter((_, i) => i !== idx))}
+                                className="p-1.5 mt-1 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded transition-colors"
+                                title="Hapus Agenda Ini"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                      <p className="text-[11px] text-slate-500 italic">
+                        * Klik &quot;Tambah Agenda&quot; untuk menambahkan lebih dari 1 agenda acara. Jika lebih dari 1, cetakan surat otomatis menampilkan daftar bernomor (1., 2., 3., dst.).
+                      </p>
                     </div>
 
                     <div>
@@ -8030,26 +8863,37 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
                           <Archive className="w-4 h-4 text-emerald-700" />
                           <span>Tempat Arsip</span>
                         </label>
-                        <span className="text-[10px] font-semibold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-md">
-                          Lokasi Fisik
-                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLokasiManageError('');
+                            setEditingLokasiOld(null);
+                            setShowManageLokasiModal(true);
+                          }}
+                          className="text-[10px] font-bold text-emerald-700 hover:text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2 py-0.5 rounded-md flex items-center gap-1 transition-colors cursor-pointer"
+                        >
+                          <Settings2 className="w-3 h-3" />
+                          <span>Kelola Lokasi</span>
+                        </button>
                       </div>
-                      <div className="flex flex-wrap gap-1.5 pt-0.5">
-                        {['Ordner 2026 / Lemari A', 'Lemari Arsip B / Rak 1', 'Box File Tata Usaha', 'Map Khusus Kepsek'].map((lokasi) => (
-                          <button
-                            key={lokasi}
-                            type="button"
-                            onClick={() => setEksternalTempatArsip(lokasi)}
-                            className={`px-2.5 py-1 text-[11px] rounded-lg border font-medium transition-all cursor-pointer ${
-                              eksternalTempatArsip === lokasi
-                                ? 'bg-emerald-700 text-white border-emerald-700 shadow-2xs'
-                                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                            }`}
-                          >
-                            {lokasi}
-                          </button>
-                        ))}
-                      </div>
+                      {lokasiArsipOptions.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 pt-0.5">
+                          {lokasiArsipOptions.map((lokasi) => (
+                            <button
+                              key={lokasi}
+                              type="button"
+                              onClick={() => setEksternalTempatArsip(lokasi)}
+                              className={`px-2.5 py-1 text-[11px] rounded-lg border font-medium transition-all cursor-pointer ${
+                                eksternalTempatArsip === lokasi
+                                  ? 'bg-emerald-700 text-white border-emerald-700 shadow-2xs'
+                                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                              }`}
+                            >
+                              {lokasi}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                       <input
                         type="text"
                         value={eksternalTempatArsip}
@@ -8117,6 +8961,7 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
                                     alert(err.message || 'Gagal membaca file');
                                   } finally {
                                     setIsUploadingEksternalDoc(false);
+                                    e.target.value = '';
                                   }
                                 }}
                               />
@@ -8163,6 +9008,7 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
                                 alert(err.message || 'Gagal membaca file');
                               } finally {
                                 setIsUploadingEksternalDoc(false);
+                                e.target.value = '';
                               }
                             }}
                           />
@@ -8172,22 +9018,62 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
                   </div>
                 )}
               </div>
+              )}
 
               {/* Modal Footer */}
-              <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2 -mx-5 -mb-5 sm:-mx-6 sm:-mb-6 rounded-b-2xl">
+              <div className="p-4 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-end gap-2 -mx-5 -mb-5 sm:-mx-6 sm:-mb-6 rounded-b-2xl">
                 <button
                   type="button"
                   onClick={() => setShowFormModal(false)}
-                  className="px-4 py-2 font-medium text-slate-600 hover:text-slate-800 rounded-xl transition-colors"
+                  className="px-4 py-2 font-medium text-slate-600 hover:text-slate-800 hover:bg-slate-200/60 rounded-xl transition-colors cursor-pointer"
                 >
                   Batal
                 </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 font-semibold bg-emerald-800 hover:bg-emerald-700 text-white rounded-xl shadow-sm transition-colors"
-                >
-                  {editingId ? 'Simpan Perubahan' : 'Buat Surat Keluar'}
-                </button>
+                {activeFormWindow === 'upload_dokumen' ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleCopyNoSurat}
+                      className={`px-4 py-2 font-semibold rounded-xl border transition-colors flex items-center gap-1.5 cursor-pointer ${
+                        copiedNoSurat
+                          ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                          : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                      }`}
+                      title="Salin Nomor Surat ke Clipboard"
+                    >
+                      {copiedNoSurat ? (
+                        <>
+                          <Check className="w-4 h-4 text-emerald-700" />
+                          <span>No. Surat Tersalin</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-4 h-4 text-indigo-700" />
+                          <span>Copy No. Surat</span>
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isUploadingManualDoc}
+                      className="px-5 py-2 font-semibold disabled:opacity-60 text-white bg-indigo-700 hover:bg-indigo-600 rounded-xl shadow-sm transition-colors cursor-pointer"
+                    >
+                      {isUploadingManualDoc ? 'Memproses Berkas...' : 'Simpan & Arsipkan'}
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="submit"
+                    disabled={isUploadingEksternalDoc}
+                    className="px-5 py-2 font-semibold bg-emerald-800 hover:bg-emerald-700 disabled:opacity-60 text-white rounded-xl shadow-sm transition-colors cursor-pointer"
+                  >
+                    {isUploadingEksternalDoc
+                      ? 'Memproses Berkas...'
+                      : editingId
+                      ? 'Simpan Perubahan'
+                      : 'Buat Surat Keluar'}
+                  </button>
+                )}
               </div>
             </form>
           </div>
@@ -8345,18 +9231,61 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
                 </div>
               </div>
 
-              <div>
-                <label className="block font-semibold text-slate-700 text-sm mb-1.5">
-                  Lokasi Fisik Arsip (Lemari / Rak / Box Ordner) *
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Contoh: Ordner 2026 - Lemari A Rak 1"
-                  value={arsipLokasi}
-                  onChange={(e) => setArsipLokasi(e.target.value)}
-                  className="w-full border border-slate-300 rounded-xl px-4 py-2.5 sm:py-3 font-semibold text-sm text-indigo-950 focus:ring-2 focus:ring-indigo-600 focus:outline-none shadow-2xs"
-                />
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="block font-semibold text-slate-700 text-sm">
+                    Lokasi Fisik Arsip (Lemari / Rak / Box Ordner)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLokasiManageError('');
+                      setEditingLokasiOld(null);
+                      setShowManageLokasiModal(true);
+                    }}
+                    className="text-xs font-bold text-indigo-700 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-2.5 py-1 rounded-lg flex items-center gap-1 transition-colors cursor-pointer"
+                  >
+                    <Settings2 className="w-3.5 h-3.5" />
+                    <span>Kelola Daftar Lokasi</span>
+                  </button>
+                </div>
+                {lokasiArsipOptions.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {lokasiArsipOptions.map((lokasi) => (
+                      <button
+                        key={lokasi}
+                        type="button"
+                        onClick={() => setArsipLokasi(lokasi)}
+                        className={`px-2.5 py-1 text-xs rounded-lg border font-medium transition-all cursor-pointer ${
+                          arsipLokasi === lokasi
+                            ? 'bg-indigo-700 text-white border-indigo-700 shadow-2xs'
+                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {lokasi}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    placeholder="Pilih lokasi di atas atau ketik nama lokasi fisik..."
+                    value={arsipLokasi}
+                    onChange={(e) => setArsipLokasi(e.target.value)}
+                    className="flex-1 border border-slate-300 rounded-xl px-4 py-2.5 sm:py-3 font-semibold text-sm text-indigo-950 focus:ring-2 focus:ring-indigo-600 focus:outline-none shadow-2xs"
+                  />
+                  {arsipLokasi && (
+                    <button
+                      type="button"
+                      onClick={() => setArsipLokasi('')}
+                      className="px-3 py-2.5 sm:py-3 text-xs font-semibold text-rose-600 hover:bg-rose-50 border border-rose-200 rounded-xl transition-colors cursor-pointer"
+                      title="Hapus / kosongkan lokasi fisik dari arsip ini"
+                    >
+                      Hapus
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div>
@@ -8428,6 +9357,7 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
                               alert(err.message || 'Gagal membaca file');
                             } finally {
                               setIsUploadingArsipDoc(false);
+                              e.target.value = '';
                             }
                           }}
                         />
@@ -8474,6 +9404,7 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
                           alert(err.message || 'Gagal membaca file');
                         } finally {
                           setIsUploadingArsipDoc(false);
+                          e.target.value = '';
                         }
                       }}
                     />
@@ -8491,9 +9422,14 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 font-semibold bg-indigo-800 hover:bg-indigo-700 text-white rounded-xl shadow-sm"
+                  disabled={isUploadingArsipDoc}
+                  className="px-5 py-2 font-semibold bg-indigo-800 hover:bg-indigo-700 disabled:opacity-60 text-white rounded-xl shadow-sm"
                 >
-                  {editingArsipId ? 'Simpan Perubahan' : 'Simpan Arsip'}
+                  {isUploadingArsipDoc
+                    ? 'Memproses Berkas...'
+                    : editingArsipId
+                    ? 'Simpan Perubahan'
+                    : 'Simpan Arsip'}
                 </button>
               </div>
             </form>
@@ -8721,6 +9657,202 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
                   <span>Download Word (.doc)</span>
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* MODAL KELOLA NAMA LOKASI FISIK ARSIP SURAT KELUAR */}
+      {showManageLokasiModal && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            <div className="px-6 py-4 bg-indigo-950 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <Archive className="w-5 h-5 text-amber-300 shrink-0" />
+                <div>
+                  <h3 className="text-sm sm:text-base font-bold">
+                    Kelola Nama Lokasi Fisik Surat
+                  </h3>
+                  <p className="text-[11px] text-indigo-200">
+                    Tambah, ubah nama, atau hapus daftar lokasi penyimpanan arsip fisik
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowManageLokasiModal(false);
+                  setEditingLokasiOld(null);
+                  setLokasiManageError('');
+                }}
+                className="p-1.5 text-slate-400 hover:text-white rounded-lg transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-sm max-h-[75vh] overflow-y-auto">
+              {/* Tambah Lokasi Baru */}
+              <div className="p-3.5 bg-indigo-50/60 border border-indigo-200 rounded-xl space-y-2">
+                <label className="block text-xs font-bold text-indigo-950 uppercase tracking-wide">
+                  Tambah Nama Lokasi Fisik Baru
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={newLokasiNama}
+                    onChange={(e) => {
+                      setLokasiManageError('');
+                      setNewLokasiNama(e.target.value);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddLokasiArsip();
+                      }
+                    }}
+                    placeholder="Contoh: Lemari C / Rak 2 (SK Kepala Sekolah)"
+                    className="flex-1 bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs sm:text-sm focus:ring-2 focus:ring-indigo-600 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddLokasiArsip}
+                    className="px-3.5 py-2 bg-indigo-700 hover:bg-indigo-600 text-white font-semibold text-xs sm:text-sm rounded-xl flex items-center gap-1 shadow-2xs transition-colors cursor-pointer shrink-0"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Tambah</span>
+                  </button>
+                </div>
+              </div>
+
+              {lokasiManageError && (
+                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{lokasiManageError}</span>
+                </div>
+              )}
+
+              {/* Daftar Lokasi Fisik */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-700 uppercase tracking-wide">
+                    Daftar Lokasi Tersimpan ({lokasiArsipOptions.length})
+                  </span>
+                  <span className="text-[11px] text-slate-400">
+                    Perubahan otomatis sinkron ke Arsip
+                  </span>
+                </div>
+
+                {lokasiArsipOptions.length === 0 ? (
+                  <div className="p-5 text-center border border-dashed border-slate-300 rounded-xl text-xs text-slate-400">
+                    Belum ada nama lokasi fisik yang tersimpan. Silakan tambahkan di atas.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+                    {lokasiArsipOptions.map((lokasi) => {
+                      const usageCount = arsipList.filter(
+                        (a) => (a.lokasiFisik || '').trim() === lokasi
+                      ).length;
+                      const isEditingThis = editingLokasiOld === lokasi;
+
+                      return (
+                        <div
+                          key={lokasi}
+                          className="p-3 bg-white hover:bg-slate-50/70 transition-colors flex items-center justify-between gap-2"
+                        >
+                          {isEditingThis ? (
+                            <div className="flex-1 flex items-center gap-2">
+                              <input
+                                type="text"
+                                autoFocus
+                                value={editingLokasiVal}
+                                onChange={(e) => {
+                                  setLokasiManageError('');
+                                  setEditingLokasiVal(e.target.value);
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    handleRenameLokasiArsip(lokasi, editingLokasiVal);
+                                  } else if (e.key === 'Escape') {
+                                    setEditingLokasiOld(null);
+                                    setEditingLokasiVal('');
+                                  }
+                                }}
+                                className="flex-1 border border-indigo-400 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-900 focus:ring-2 focus:ring-indigo-600 focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleRenameLokasiArsip(lokasi, editingLokasiVal)}
+                                className="px-2.5 py-1.5 bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+                              >
+                                Simpan
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingLokasiOld(null);
+                                  setEditingLokasiVal('');
+                                  setLokasiManageError('');
+                                }}
+                                className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+                              >
+                                Batal
+                              </button>
+                            </div>
+                          ) : (
+                            <>
+                              <div className="min-w-0 flex-1">
+                                <p className="text-xs sm:text-sm font-semibold text-slate-900 truncate">
+                                  {lokasi}
+                                </p>
+                                <p className="text-[11px] text-slate-500">
+                                  Digunakan oleh {usageCount} arsip surat
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setLokasiManageError('');
+                                    setEditingLokasiOld(lokasi);
+                                    setEditingLokasiVal(lokasi);
+                                  }}
+                                  className="p-1.5 text-indigo-700 hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer"
+                                  title="Ubah Nama Lokasi"
+                                >
+                                  <Edit className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteLokasiArsip(lokasi)}
+                                  className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                                  title="Hapus Lokasi Ini"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowManageLokasiModal(false);
+                  setEditingLokasiOld(null);
+                  setLokasiManageError('');
+                }}
+                className="px-4 py-2 text-xs sm:text-sm font-semibold bg-slate-800 hover:bg-slate-700 text-white rounded-xl transition-colors cursor-pointer"
+              >
+                Selesai
+              </button>
             </div>
           </div>
         </div>
