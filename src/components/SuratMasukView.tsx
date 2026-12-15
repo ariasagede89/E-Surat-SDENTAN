@@ -25,8 +25,14 @@ import {
 import { SuratMasuk, PengaturanSekolah, SifatSurat, StatusSuratMasuk } from '../types';
 import { formatTanggalIndonesia, buildLembarDisposisiHtml, printHtmlElement } from '../utils/exportUtils';
 import { compareSuratMasukDesc } from '../utils/numberGenerator';
-import { readFileAsDataUrl, openOrDownloadDocument } from '../utils/fileUtils';
+import { readFileAsDataUrl } from '../utils/fileUtils';
 import { KalenderKecilInput } from './KalenderKecilPicker';
+import {
+  DocumentLinkPreviewModal,
+  PreviewDocumentTarget,
+  normalizeSafeHttpUrl,
+  isExternalHttpUrl,
+} from './DocumentLinkPreviewModal';
 
 interface SuratMasukViewProps {
   suratMasukList: SuratMasuk[];
@@ -36,22 +42,6 @@ interface SuratMasukViewProps {
   onDeleteSuratMasuk: (id: string) => void;
   editingItem?: SuratMasuk | null;
   onClearEditing?: () => void;
-}
-
-function normalizeSafeHttpUrl(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  if (/^(javascript|data|vbscript|file):/i.test(trimmed)) return null;
-  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
-  try {
-    const parsed = new URL(candidate);
-    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-      return parsed.href;
-    }
-  } catch {
-    return null;
-  }
-  return null;
 }
 
 export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
@@ -102,7 +92,11 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
   const [lampiranTipe, setLampiranTipe] = useState('');
   const [lampiranLink, setLampiranLink] = useState('');
   const [formLinkError, setFormLinkError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
   const [isUploadingDoc, setIsUploadingDoc] = useState(false);
+
+  // Modal Pratinjau Dokumen & Link (terintegrasi tanpa popup/iframe error)
+  const [previewTarget, setPreviewTarget] = useState<PreviewDocumentTarget | null>(null);
 
   // Quick Link modal dari tabel surat masuk
   const [quickLinkTarget, setQuickLinkTarget] = useState<SuratMasuk | null>(null);
@@ -134,14 +128,12 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
   const openEdit = (sm: SuratMasuk) => {
     const normalizedSifat: SifatSurat =
       (sm.sifat as string) === 'Sangat Penting' ? 'Penting' : sm.sifat;
-    const existingIsLink = Boolean(
-      sm.lampiranUrl && /^https?:\/\//i.test(sm.lampiranUrl.trim())
-    );
+    const existingIsLink = isExternalHttpUrl(sm.lampiranUrl);
     const kat: 'surat_masuk' | 'surat_edaran' =
       sm.kategori === 'surat_edaran' ? 'surat_edaran' : 'surat_masuk';
     setFormId(sm.id);
     setFormKategori(kat);
-    setNoAgenda(sm.noAgenda);
+    setNoAgenda(kat === 'surat_edaran' ? '' : sm.noAgenda || '');
     setNoSurat(sm.noSurat);
     setTglSurat(sm.tglSurat);
     setTglTerima(sm.tglTerima);
@@ -157,8 +149,11 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
     setLampiranUrl(existingIsLink ? '' : sm.lampiranUrl || '');
     setLampiranUkuran(existingIsLink ? '' : sm.lampiranUkuran || '');
     setLampiranTipe(existingIsLink ? '' : sm.lampiranTipe || '');
-    setLampiranLink(existingIsLink ? sm.lampiranUrl || '' : '');
+    setLampiranLink(
+      existingIsLink ? normalizeSafeHttpUrl(sm.lampiranUrl) || sm.lampiranUrl || '' : ''
+    );
     setFormLinkError(null);
+    setFormError(null);
     setShowFormModal(true);
   };
 
@@ -207,15 +202,18 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
   const openNew = () => {
     setFormId(null);
     setFormKategori(activePane);
-    const year = new Date().getFullYear();
-    const prefix = activePane === 'surat_edaran' ? 'ED' : 'AG';
-    const maxSeq = paneSuratList.reduce((max, item) => {
-      const m = String(item.noAgenda || '').match(/(\d+)\s*$/);
-      const n = m ? parseInt(m[1], 10) : 0;
-      return Number.isFinite(n) && n > max ? n : max;
-    }, 0);
-    const nextAgendaNum = Math.max(paneSuratList.length + 1, maxSeq + 1);
-    setNoAgenda(`${prefix}-${year}/${String(nextAgendaNum).padStart(3, '0')}`);
+    if (activePane === 'surat_edaran') {
+      setNoAgenda('');
+    } else {
+      const year = new Date().getFullYear();
+      const maxSeq = paneSuratList.reduce((max, item) => {
+        const m = String(item.noAgenda || '').match(/(\d+)\s*$/);
+        const n = m ? parseInt(m[1], 10) : 0;
+        return Number.isFinite(n) && n > max ? n : max;
+      }, 0);
+      const nextAgendaNum = Math.max(paneSuratList.length + 1, maxSeq + 1);
+      setNoAgenda(`AG-${year}/${String(nextAgendaNum).padStart(3, '0')}`);
+    }
     setNoSurat('');
     setTglSurat(new Date().toISOString().slice(0, 10));
     setTglTerima(new Date().toISOString().slice(0, 10));
@@ -233,6 +231,7 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
     setLampiranTipe('');
     setLampiranLink('');
     setFormLinkError(null);
+    setFormError(null);
     setShowFormModal(true);
   };
 
@@ -240,8 +239,9 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
     e.preventDefault();
     if (isUploadingDoc) return;
     setFormLinkError(null);
-    if (!noSurat || !pengirim || !perihal) {
-      alert('Mohon lengkapi Nomor Surat, Pengirim, dan Perihal!');
+    setFormError(null);
+    if (!noSurat.trim() || !pengirim.trim() || !perihal.trim()) {
+      setFormError('Mohon lengkapi Nomor Surat, Lembaga/Pengirim, dan Ringkasan/Perihal.');
       return;
     }
 
@@ -273,12 +273,12 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
         onUpdateSuratMasuk({
           ...existing,
           kategori: formKategori,
-          noAgenda,
-          noSurat,
+          noAgenda: isEdaranSave ? '' : noAgenda,
+          noSurat: noSurat.trim(),
           tglSurat,
           tglTerima: isEdaranSave ? (tglSurat || existing.tglTerima || safeTglTerima) : tglTerima,
-          pengirim,
-          perihal,
+          pengirim: pengirim.trim(),
+          perihal: perihal.trim(),
           sifat: isEdaranSave ? 'Biasa' : sifat,
           status: isEdaranSave ? 'Tidak Perlu Tindak Lanjut' : status,
           tglTindakLanjut: isEdaranSave ? '' : tglTindakLanjut,
@@ -294,12 +294,12 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
     } else {
       onAddSuratMasuk({
         kategori: formKategori,
-        noAgenda,
-        noSurat,
+        noAgenda: isEdaranSave ? '' : noAgenda,
+        noSurat: noSurat.trim(),
         tglSurat,
         tglTerima: safeTglTerima,
-        pengirim,
-        perihal,
+        pengirim: pengirim.trim(),
+        perihal: perihal.trim(),
         sifat: isEdaranSave ? 'Biasa' : sifat,
         status: isEdaranSave ? 'Tidak Perlu Tindak Lanjut' : status,
         tglTindakLanjut: isEdaranSave ? '' : tglTindakLanjut,
@@ -368,11 +368,12 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
 
   const filteredSurat = paneSuratList
     .filter((sm) => {
+      const term = searchTerm.toLowerCase();
       const matchesSearch =
-        sm.noSurat.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        sm.noAgenda.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        sm.pengirim.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        sm.perihal.toLowerCase().includes(searchTerm.toLowerCase());
+        (sm.noSurat || '').toLowerCase().includes(term) ||
+        (!isEdaranPane && (sm.noAgenda || '').toLowerCase().includes(term)) ||
+        (sm.pengirim || '').toLowerCase().includes(term) ||
+        (sm.perihal || '').toLowerCase().includes(term);
 
       if (isEdaranPane) {
         return matchesSearch;
@@ -475,7 +476,7 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
             onChange={(e) => setSearchTerm(e.target.value)}
             placeholder={
               isEdaranPane
-                ? 'Cari no agenda, no surat edaran/peraturan, lembaga pembuat, ringkasan...'
+                ? 'Cari nomor surat edaran/peraturan, lembaga pembuat, ringkasan...'
                 : 'Cari no surat, pengirim, perihal...'
             }
             className="w-full text-xs pl-9 pr-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none"
@@ -525,11 +526,10 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
               {isEdaranPane ? (
                 <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold text-[10.5px] uppercase tracking-wider">
                   <th className="py-2.5 px-3 w-10 text-center">No</th>
-                  <th className="py-2.5 px-3">No Agenda & Nomor Surat</th>
+                  <th className="py-2.5 px-3">Nomor Surat, Lembaga Pembuat & Ringkasan Isi</th>
                   <th className="py-2.5 px-3">Tanggal</th>
-                  <th className="py-2.5 px-3">Lembaga Pembuat & Ringkasan Isi</th>
                   <th className="py-2.5 px-3">Dokumen / Link</th>
-                  <th className="py-2.5 px-3 text-center w-28">Aksi</th>
+                  <th className="py-2.5 px-3 text-center w-24">Aksi</th>
                 </tr>
               ) : (
                 <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold text-[10.5px] uppercase tracking-wider">
@@ -546,111 +546,146 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
               {filteredSurat.map((sm, idx) =>
                 isEdaranPane ? (
                   <tr key={sm.id} className="hover:bg-slate-50/70 transition-colors">
-                    <td className="py-2.5 px-3 text-center font-medium text-slate-400">
+                    <td className="py-3 px-3 text-center font-medium text-slate-400 align-top">
                       {idx + 1}
                     </td>
-                    <td className="py-2.5 px-3">
-                      <span className="font-mono text-[11px] font-bold text-indigo-900 block">
-                        {sm.noAgenda}
-                      </span>
-                      <span className="text-[11px] text-slate-700 font-medium">
-                        {sm.noSurat}
-                      </span>
-                    </td>
-                    <td className="py-2.5 px-3 whitespace-nowrap text-[11px] text-slate-700">
-                      {formatTanggalIndonesia(sm.tglSurat)}
-                    </td>
-                    <td className="py-2.5 px-3 max-w-md">
-                      <p className="font-semibold text-slate-900 leading-snug text-[11.5px]">
+                    <td className="py-3 px-3 max-w-xl align-top">
+                      <div className="mb-1.5">
+                        <span className="inline-block px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200/80 text-indigo-950 font-bold text-xs sm:text-[13px] leading-snug break-words">
+                          {sm.noSurat}
+                        </span>
+                      </div>
+                      <p className="font-semibold text-slate-900 leading-snug text-xs">
                         {sm.pengirim}
                       </p>
-                      <p className="text-[11px] text-slate-600 mt-0.5 line-clamp-2">
+                      <p className="text-[11.5px] text-slate-600 mt-0.5 leading-relaxed line-clamp-3">
                         {sm.perihal}
                       </p>
                     </td>
-                    <td className="py-2.5 px-3 whitespace-nowrap">
-                      {sm.lampiranNama || sm.lampiranUrl ? (
-                        sm.lampiranUrl && /^https?:\/\//i.test(sm.lampiranUrl.trim()) ? (
-                          <a
-                            href={sm.lampiranUrl.trim()}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 px-2 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-900 text-[10.5px] font-semibold rounded border border-indigo-200 transition-colors shadow-2xs"
-                            title={sm.lampiranUrl}
-                          >
-                            <Link2 className="w-3 h-3 text-indigo-700 shrink-0" />
-                            <span className="truncate max-w-[140px] sm:max-w-[180px]">
-                              {sm.lampiranNama || 'Link Dokumen'}
-                            </span>
-                            <ExternalLink className="w-2.5 h-2.5 text-indigo-600 shrink-0" />
-                          </a>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => openOrDownloadDocument(sm.lampiranNama || 'Dokumen_Surat_Edaran', sm.lampiranUrl)}
-                            className="inline-flex items-center gap-1 px-2 py-1 bg-blue-50 hover:bg-blue-100 text-blue-900 text-[10.5px] font-semibold rounded border border-blue-200 transition-colors shadow-2xs cursor-pointer"
-                            title="Klik untuk membuka atau mengunduh berkas dokumen"
-                          >
-                            <Paperclip className="w-3 h-3 text-blue-700 shrink-0" />
-                            <span className="truncate max-w-[130px] sm:max-w-[170px]">
-                              {sm.lampiranNama || 'Dokumen Terlampir'}
-                            </span>
-                            {sm.lampiranUkuran && (
-                              <span className="text-[9.5px] text-blue-600 font-normal">
-                                ({sm.lampiranUkuran})
-                              </span>
-                            )}
-                          </button>
-                        )
-                      ) : (
-                        <div className="flex flex-wrap items-center gap-2">
-                          <label className="inline-flex items-center gap-1 text-[10.5px] text-slate-500 hover:text-indigo-900 cursor-pointer font-medium transition-colors hover:underline">
-                            <Upload className="w-3 h-3 text-slate-400" />
-                            <span>+ Upload</span>
-                            <input
-                              type="file"
-                              accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.webp"
-                              className="hidden"
-                              onChange={async (e) => {
-                                const file = e.target.files?.[0];
-                                if (!file) return;
-                                try {
-                                  const res = await readFileAsDataUrl(file);
-                                  onUpdateSuratMasuk({
-                                    ...sm,
-                                    lampiranNama: res.name,
-                                    lampiranUrl: res.url,
-                                    lampiranUkuran: res.size,
-                                    lampiranTipe: res.type,
-                                  });
-                                } catch (err: any) {
-                                  alert(err.message || 'Gagal membaca file');
-                                } finally {
-                                  e.target.value = '';
-                                }
-                              }}
-                            />
-                          </label>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setQuickLinkTarget(sm);
-                              setQuickLinkUrl('');
-                              setQuickLinkError(null);
-                            }}
-                            className="inline-flex items-center gap-1 text-[10.5px] text-slate-500 hover:text-indigo-800 cursor-pointer font-medium transition-colors hover:underline"
-                          >
-                            <Link2 className="w-3 h-3" />
-                            <span>+ Link</span>
-                          </button>
-                        </div>
-                      )}
+                    <td className="py-3 px-3 whitespace-nowrap text-[11.5px] text-slate-700 align-top">
+                      {formatTanggalIndonesia(sm.tglSurat)}
                     </td>
-                    <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                    <td className="py-3 px-3 whitespace-nowrap align-top">
+                      {(() => {
+                        const safeHttpLink = isExternalHttpUrl(sm.lampiranUrl)
+                          ? normalizeSafeHttpUrl(sm.lampiranUrl)
+                          : null;
+                        if (safeHttpLink) {
+                          return (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPreviewTarget({
+                                    title: sm.noSurat || 'Link Surat Edaran / Peraturan',
+                                    subtitle: `${sm.pengirim}${
+                                      sm.tglSurat ? ` • ${formatTanggalIndonesia(sm.tglSurat)}` : ''
+                                    }`,
+                                    fileName: sm.lampiranNama || 'Link Dokumen',
+                                    fileUrl: safeHttpLink,
+                                    fileType: 'link',
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-900 text-[11px] font-semibold rounded-lg border border-indigo-200 transition-colors shadow-2xs cursor-pointer"
+                                title={safeHttpLink}
+                              >
+                                <Eye className="w-3.5 h-3.5 text-indigo-700 shrink-0" />
+                                <span>Pratinjau Link</span>
+                              </button>
+                              <a
+                                href={safeHttpLink}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 px-2 py-1 bg-white hover:bg-slate-100 text-slate-700 text-[11px] font-semibold rounded-lg border border-slate-200 transition-colors shadow-2xs"
+                                title={`Buka di tab baru: ${safeHttpLink}`}
+                              >
+                                <ExternalLink className="w-3 h-3 text-indigo-700 shrink-0" />
+                                <span>Buka</span>
+                              </a>
+                            </div>
+                          );
+                        }
+                        if (sm.lampiranNama || sm.lampiranUrl) {
+                          return (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPreviewTarget({
+                                  title: sm.noSurat || sm.lampiranNama || 'Dokumen Surat Edaran',
+                                  subtitle: `${sm.pengirim}${
+                                    sm.tglSurat ? ` • ${formatTanggalIndonesia(sm.tglSurat)}` : ''
+                                  }`,
+                                  fileName: sm.lampiranNama || 'Dokumen_Surat_Edaran',
+                                  fileUrl: sm.lampiranUrl,
+                                  fileType: sm.lampiranTipe,
+                                  fileSize: sm.lampiranUkuran,
+                                })
+                              }
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-900 text-[11px] font-semibold rounded-lg border border-blue-200 transition-colors shadow-2xs cursor-pointer"
+                              title="Klik untuk melihat pratinjau dokumen secara utuh"
+                            >
+                              <Eye className="w-3.5 h-3.5 text-blue-700 shrink-0" />
+                              <span className="truncate max-w-[140px] sm:max-w-[180px]">
+                                {sm.lampiranNama || 'Lihat Dokumen'}
+                              </span>
+                              {sm.lampiranUkuran && (
+                                <span className="text-[9.5px] text-blue-600 font-normal">
+                                  ({sm.lampiranUkuran})
+                                </span>
+                              )}
+                            </button>
+                          );
+                        }
+                        return (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <label className="inline-flex items-center gap-1 text-[10.5px] text-slate-500 hover:text-indigo-900 cursor-pointer font-medium transition-colors hover:underline">
+                              <Upload className="w-3 h-3 text-slate-400" />
+                              <span>+ Upload</span>
+                              <input
+                                type="file"
+                                accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.webp"
+                                className="hidden"
+                                onChange={async (e) => {
+                                  const file = e.target.files?.[0];
+                                  if (!file) return;
+                                  try {
+                                    const res = await readFileAsDataUrl(file);
+                                    onUpdateSuratMasuk({
+                                      ...sm,
+                                      lampiranNama: res.name,
+                                      lampiranUrl: res.url,
+                                      lampiranUkuran: res.size,
+                                      lampiranTipe: res.type,
+                                    });
+                                  } catch (err: any) {
+                                    setFormError(err.message || 'Gagal membaca file');
+                                  } finally {
+                                    e.target.value = '';
+                                  }
+                                }}
+                              />
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setQuickLinkTarget(sm);
+                                setQuickLinkUrl('');
+                                setQuickLinkError(null);
+                              }}
+                              className="inline-flex items-center gap-1 text-[10.5px] text-slate-500 hover:text-indigo-800 cursor-pointer font-medium transition-colors hover:underline"
+                            >
+                              <Link2 className="w-3 h-3" />
+                              <span>+ Link</span>
+                            </button>
+                          </div>
+                        );
+                      })()}
+                    </td>
+                    <td className="py-3 px-3 text-center whitespace-nowrap align-top">
                       <div className="flex items-center justify-center gap-1">
                         <button
                           onClick={() => openEdit(sm)}
-                          className="p-1 text-slate-600 hover:bg-slate-100 rounded-md transition-colors"
+                          className="p-1 text-slate-600 hover:bg-slate-100 rounded-md transition-colors cursor-pointer"
                           title="Edit Surat Edaran / Peraturan"
                         >
                           <Edit className="w-3.5 h-3.5" />
@@ -663,7 +698,7 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
                               kategori: 'surat_edaran',
                             })
                           }
-                          className="p-1 text-rose-600 hover:bg-rose-50 rounded-md transition-colors"
+                          className="p-1 text-rose-600 hover:bg-rose-50 rounded-md transition-colors cursor-pointer"
                           title="Hapus Surat Edaran / Peraturan"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -702,33 +737,66 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
 
                       {/* Berkas Dokumen atau Link Surat Masuk (Opsional) */}
                       {sm.lampiranNama || sm.lampiranUrl ? (
-                        <div className="mt-1 flex items-center gap-1.5">
-                          {sm.lampiranUrl && /^https?:\/\//i.test(sm.lampiranUrl.trim()) ? (
-                            <a
-                              href={sm.lampiranUrl.trim()}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-900 text-[10px] font-semibold rounded border border-indigo-200 transition-colors shadow-2xs"
-                              title={sm.lampiranUrl}
-                            >
-                              <Link2 className="w-3 h-3 text-indigo-700 shrink-0" />
-                              <span className="truncate max-w-[140px] sm:max-w-[180px]">
-                                {sm.lampiranNama || 'Link Dokumen'}
-                              </span>
-                              <ExternalLink className="w-2.5 h-2.5 text-indigo-600 shrink-0" />
-                            </a>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => openOrDownloadDocument(sm.lampiranNama || 'Dokumen_Surat_Masuk', sm.lampiranUrl)}
-                              className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-blue-50 hover:bg-blue-100 text-blue-900 text-[10px] font-semibold rounded border border-blue-200 transition-colors shadow-2xs cursor-pointer"
-                              title="Klik untuk membuka atau mengunduh berkas dokumen"
-                            >
-                              <Paperclip className="w-3 h-3 text-blue-700 shrink-0" />
-                              <span className="truncate max-w-[120px] sm:max-w-[160px]">{sm.lampiranNama || 'Dokumen Terlampir'}</span>
-                              {sm.lampiranUkuran && <span className="text-[9.5px] text-blue-600 font-normal">({sm.lampiranUkuran})</span>}
-                            </button>
-                          )}
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          {(() => {
+                            const safeHttpLink = isExternalHttpUrl(sm.lampiranUrl)
+                              ? normalizeSafeHttpUrl(sm.lampiranUrl)
+                              : null;
+                            if (safeHttpLink) {
+                              return (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setPreviewTarget({
+                                        title: sm.noSurat || 'Link Dokumen Surat Masuk',
+                                        subtitle: `${sm.pengirim} • ${sm.noAgenda}`,
+                                        fileName: sm.lampiranNama || 'Link Dokumen',
+                                        fileUrl: safeHttpLink,
+                                        fileType: 'link',
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-900 text-[10px] font-semibold rounded border border-indigo-200 transition-colors shadow-2xs cursor-pointer"
+                                    title={safeHttpLink}
+                                  >
+                                    <Eye className="w-3 h-3 text-indigo-700 shrink-0" />
+                                    <span>Pratinjau Link</span>
+                                  </button>
+                                  <a
+                                    href={safeHttpLink}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-white hover:bg-slate-100 text-slate-700 text-[10px] font-semibold rounded border border-slate-200 transition-colors shadow-2xs"
+                                    title={`Buka di tab baru: ${safeHttpLink}`}
+                                  >
+                                    <ExternalLink className="w-2.5 h-2.5 text-indigo-600 shrink-0" />
+                                    <span>Buka</span>
+                                  </a>
+                                </>
+                              );
+                            }
+                            return (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPreviewTarget({
+                                    title: sm.noSurat || sm.lampiranNama || 'Dokumen Surat Masuk',
+                                    subtitle: `${sm.pengirim} • ${sm.noAgenda}`,
+                                    fileName: sm.lampiranNama || 'Dokumen_Surat_Masuk',
+                                    fileUrl: sm.lampiranUrl,
+                                    fileType: sm.lampiranTipe,
+                                    fileSize: sm.lampiranUkuran,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-blue-50 hover:bg-blue-100 text-blue-900 text-[10px] font-semibold rounded border border-blue-200 transition-colors shadow-2xs cursor-pointer"
+                                title="Klik untuk pratinjau dokumen secara utuh"
+                              >
+                                <Eye className="w-3 h-3 text-blue-700 shrink-0" />
+                                <span className="truncate max-w-[120px] sm:max-w-[160px]">{sm.lampiranNama || 'Dokumen Terlampir'}</span>
+                                {sm.lampiranUkuran && <span className="text-[9.5px] text-blue-600 font-normal">({sm.lampiranUkuran})</span>}
+                              </button>
+                            );
+                          })()}
                         </div>
                       ) : (
                         <div className="mt-0.5 flex flex-wrap items-center gap-2.5">
@@ -884,7 +952,7 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
 
               {filteredSurat.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="py-8 text-center text-xs text-slate-400">
+                  <td colSpan={isEdaranPane ? 5 : 6} className="py-8 text-center text-xs text-slate-400">
                     {isEdaranPane
                       ? 'Belum ada data surat edaran / peraturan yang sesuai filter.'
                       : 'Belum ada data surat masuk yang sesuai filter.'}
@@ -922,24 +990,19 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
             </div>
 
             <form onSubmit={handleSubmit} className="p-6 sm:p-7 overflow-y-auto flex-1 space-y-5 text-sm">
+              {formError && (
+                <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs font-medium text-rose-700 flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{formError}</span>
+                </div>
+              )}
+
               {isEdaranForm ? (
                 <>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <label className="block font-semibold text-slate-700 text-sm mb-1.5">
-                        1. No Agenda *
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={noAgenda}
-                        onChange={(e) => setNoAgenda(e.target.value)}
-                        className="w-full border border-slate-300 rounded-xl px-4 py-2.5 sm:py-3 font-mono font-bold text-sm bg-white focus:ring-2 focus:ring-indigo-600 focus:outline-none shadow-2xs"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-slate-700 text-sm mb-1.5">
-                        2. Nomor Surat Edaran / Peraturan *
+                        1. Nomor Surat Edaran / Peraturan *
                       </label>
                       <input
                         type="text"
@@ -950,12 +1013,9 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
                         className="w-full border border-slate-300 rounded-xl px-4 py-2.5 sm:py-3 text-sm bg-white focus:ring-2 focus:ring-indigo-600 focus:outline-none shadow-2xs"
                       />
                     </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <label className="block font-semibold text-slate-700 text-sm mb-1.5">
-                        3. Tanggal Surat Edaran / Peraturan *
+                        2. Tanggal Surat Edaran / Peraturan *
                       </label>
                       <KalenderKecilInput
                         required
@@ -966,24 +1026,25 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
                         className="sm:py-3 shadow-2xs"
                       />
                     </div>
-                    <div>
-                      <label className="block font-semibold text-slate-700 text-sm mb-1.5">
-                        4. Lembaga Pembuat Peraturan *
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        placeholder="Contoh: Kementerian Pendidikan Dasar dan Menengah / Dinas Dikpora"
-                        value={pengirim}
-                        onChange={(e) => setPengirim(e.target.value)}
-                        className="w-full border border-slate-300 rounded-xl px-4 py-2.5 sm:py-3 text-sm bg-white focus:ring-2 focus:ring-indigo-600 focus:outline-none shadow-2xs"
-                      />
-                    </div>
                   </div>
 
                   <div>
                     <label className="block font-semibold text-slate-700 text-sm mb-1.5">
-                      5. Ringkasan Isi Surat Edaran / Peraturan *
+                      3. Lembaga Pembuat Peraturan *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Contoh: Kementerian Pendidikan Dasar dan Menengah / Dinas Dikpora"
+                      value={pengirim}
+                      onChange={(e) => setPengirim(e.target.value)}
+                      className="w-full border border-slate-300 rounded-xl px-4 py-2.5 sm:py-3 text-sm bg-white focus:ring-2 focus:ring-indigo-600 focus:outline-none shadow-2xs"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold text-slate-700 text-sm mb-1.5">
+                      4. Ringkasan Isi Surat Edaran / Peraturan *
                     </label>
                     <textarea
                       required
@@ -1183,7 +1244,7 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
                     <Paperclip className="w-4 h-4 text-blue-900" />
                     <span>
                       {isEdaranForm
-                        ? '6. Upload Dokumen atau Hanya Masukkan Link URL'
+                        ? '5. Upload Dokumen atau Hanya Masukkan Link URL'
                         : 'Upload Dokumen / Scan atau Link Surat Masuk'}
                     </span>
                   </label>
@@ -1210,25 +1271,35 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
-                        onClick={() => openOrDownloadDocument(lampiranNama || 'Dokumen_Surat_Masuk', lampiranUrl)}
+                        onClick={() =>
+                          setPreviewTarget({
+                            title: noSurat || lampiranNama || 'Pratinjau Dokumen',
+                            subtitle: pengirim || undefined,
+                            fileName: lampiranNama || 'Dokumen_Surat',
+                            fileUrl: lampiranUrl,
+                            fileType: lampiranTipe,
+                            fileSize: lampiranUkuran,
+                          })
+                        }
                         className="px-2.5 py-1 text-xs font-semibold bg-blue-50 hover:bg-blue-100 text-blue-900 rounded-lg transition-colors flex items-center gap-1 cursor-pointer"
-                        title="Buka / Unduh Dokumen"
+                        title="Lihat Pratinjau Dokumen"
                       >
                         <Eye className="w-3.5 h-3.5" />
-                        <span>Lihat</span>
+                        <span>Pratinjau</span>
                       </button>
                       <label className="px-2.5 py-1 text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg transition-colors cursor-pointer flex items-center gap-1">
                         <Upload className="w-3.5 h-3.5" />
                         <span>{isUploadingDoc ? 'Memproses...' : 'Ganti'}</span>
                         <input
                           type="file"
-                          accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.webp"
+                          accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.webp"
                           className="hidden"
                           onChange={async (e) => {
                             const file = e.target.files?.[0];
                             if (!file) return;
                             try {
                               setIsUploadingDoc(true);
+                              setFormError(null);
                               const res = await readFileAsDataUrl(file);
                               setLampiranNama(res.name);
                               setLampiranUrl(res.url);
@@ -1237,7 +1308,7 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
                               setLampiranLink('');
                               setFormLinkError(null);
                             } catch (err: any) {
-                              alert(err.message || 'Gagal membaca file');
+                              setFormError(err.message || 'Gagal membaca file');
                             } finally {
                               setIsUploadingDoc(false);
                               e.target.value = '';
@@ -1276,13 +1347,14 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
                       </span>
                       <input
                         type="file"
-                        accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.webp"
+                        accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.webp"
                         className="hidden"
                         onChange={async (e) => {
                           const file = e.target.files?.[0];
                           if (!file) return;
                           try {
                             setIsUploadingDoc(true);
+                            setFormError(null);
                             const res = await readFileAsDataUrl(file);
                             setLampiranNama(res.name);
                             setLampiranUrl(res.url);
@@ -1291,7 +1363,7 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
                             setLampiranLink('');
                             setFormLinkError(null);
                           } catch (err: any) {
-                            alert(err.message || 'Gagal membaca file');
+                            setFormError(err.message || 'Gagal membaca file');
                           } finally {
                             setIsUploadingDoc(false);
                             e.target.value = '';
@@ -1317,16 +1389,37 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
                           className="flex-1 bg-white border border-slate-300 rounded-xl px-3.5 py-2 text-xs sm:text-sm text-slate-900 focus:ring-2 focus:ring-blue-600 focus:outline-none shadow-2xs"
                         />
                         {normalizeSafeHttpUrl(lampiranLink) && (
-                          <a
-                            href={normalizeSafeHttpUrl(lampiranLink)!}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="px-3 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-xl text-xs font-bold inline-flex items-center gap-1 shrink-0"
-                            title="Uji buka link di tab baru"
-                          >
-                            <ExternalLink className="w-3.5 h-3.5" />
-                            <span>Buka</span>
-                          </a>
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const safeUrl = normalizeSafeHttpUrl(lampiranLink);
+                                if (!safeUrl) return;
+                                setPreviewTarget({
+                                  title: noSurat || 'Pratinjau Link Dokumen',
+                                  subtitle: pengirim || undefined,
+                                  fileName: 'Link Dokumen',
+                                  fileUrl: safeUrl,
+                                  fileType: 'link',
+                                });
+                              }}
+                              className="px-3 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-xl text-xs font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                              title="Lihat pratinjau link dokumen"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>Pratinjau</span>
+                            </button>
+                            <a
+                              href={normalizeSafeHttpUrl(lampiranLink)!}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-3 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold inline-flex items-center gap-1 shrink-0"
+                              title="Buka link di tab baru"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5 text-indigo-700" />
+                              <span>Buka</span>
+                            </a>
+                          </>
                         )}
                         {lampiranLink && (
                           <button
@@ -1610,6 +1703,11 @@ export const SuratMasukView: React.FC<SuratMasukViewProps> = ({
           </div>
         </div>
       )}
+      {/* Modal Pratinjau Dokumen & Link (Terpadu) */}
+      <DocumentLinkPreviewModal
+        target={previewTarget}
+        onClose={() => setPreviewTarget(null)}
+      />
     </div>
   );
 };

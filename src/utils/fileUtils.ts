@@ -137,7 +137,7 @@ export async function readFileAsDataUrl(file: File, maxMb = 10): Promise<Uploade
   };
 }
 
-function dataUrlToBlobUrl(dataUrl: string): string | null {
+export function dataUrlToBlobUrl(dataUrl: string): string | null {
   try {
     const commaIdx = dataUrl.indexOf(',');
     if (commaIdx === -1) return null;
@@ -252,4 +252,31 @@ export async function openOrDownloadDocument(fileName: string, fileUrl?: string)
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
+}
+
+/**
+ * Mengunduh berkas lampiran (termasuk lampiran chunked Firestore atau data URL) secara aman.
+ */
+export async function downloadAttachmentSafely(fileName: string, fileUrl?: string): Promise<void> {
+  if (!fileUrl) return;
+  let resolvedUrl = fileUrl;
+  if (isChunkedAttachmentUrl(fileUrl)) {
+    const loaded = await resolveAttachmentUrl(fileUrl);
+    if (!loaded) {
+      return;
+    }
+    resolvedUrl = loaded;
+  }
+  const downloadHref = resolvedUrl.startsWith('data:')
+    ? dataUrlToBlobUrl(resolvedUrl) || resolvedUrl
+    : resolvedUrl;
+  const link = document.createElement('a');
+  link.href = downloadHref;
+  link.download = fileName || 'dokumen';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  if (downloadHref.startsWith('blob:')) {
+    setTimeout(() => URL.revokeObjectURL(downloadHref), 5000);
+  }
 }

@@ -67,7 +67,11 @@ interface AutoNumberModalProps {
   onSelectNumber?: (
     noSurat: string,
     klasifikasi: KlasifikasiMendagriItem,
-    targetJenisSurat?: JenisSuratKeluar
+    targetJenisSurat?: JenisSuratKeluar,
+    options?: {
+      mode?: 'template' | 'manual';
+      tglSurat?: string;
+    }
   ) => void;
   onAddSuratKeluar?: (surat: Omit<SuratKeluar, 'id' | 'createdAt'>) => void;
   onAddArsip?: (arsip: Omit<ArsipSurat, 'id'>) => void;
@@ -218,10 +222,13 @@ export const AutoNumberModal: React.FC<AutoNumberModalProps> = ({
     onClose();
   };
 
-  // Pilihan 1: Gunakan untuk Buat Surat (Sesuai Template di Sistem)
+  // Pilihan 1: Gunakan untuk Template Surat (diarahkan ke form surat keluar mode detail template)
   const handleUseForTemplate = () => {
     if (onSelectNumber) {
-      onSelectNumber(nomorSuratOtomatis, activeKlasifikasiItem);
+      onSelectNumber(nomorSuratOtomatis, activeKlasifikasiItem, undefined, {
+        mode: 'template',
+        tglSurat: tanggalSurat,
+      });
     }
     if (onNavigateToSuratKeluar) {
       onNavigateToSuratKeluar();
@@ -229,10 +236,13 @@ export const AutoNumberModal: React.FC<AutoNumberModalProps> = ({
     onClose();
   };
 
-  // Pilihan 2: Gunakan untuk Surat Lainnya (Diarahkan langsung ke Surat Lainnya pada menu Buat Surat)
-  const handleUseForSuratLainnya = () => {
+  // Pilihan 2: Gunakan untuk Buat Surat Manual (diarahkan langsung ke jendela Upload Dokumen Surat / Arsip)
+  const handleUseForBuatSuratManual = () => {
     if (onSelectNumber) {
-      onSelectNumber(nomorSuratOtomatis, activeKlasifikasiItem, 'surat_eksternal');
+      onSelectNumber(nomorSuratOtomatis, activeKlasifikasiItem, undefined, {
+        mode: 'manual',
+        tglSurat: tanggalSurat,
+      });
     }
     if (onNavigateToSuratKeluar) {
       onNavigateToSuratKeluar();
@@ -599,19 +609,20 @@ export const AutoNumberModal: React.FC<AutoNumberModalProps> = ({
                       type="button"
                       onClick={handleUseForTemplate}
                       className="py-3 px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-xs transition-all cursor-pointer"
+                      title="Gunakan nomor ini untuk membuat surat menggunakan template di sistem"
                     >
                       <FileText className="w-4 h-4" />
-                      <span>Template Sistem</span>
+                      <span>Template Surat</span>
                     </button>
 
                     <button
                       type="button"
-                      onClick={handleUseForSuratLainnya}
+                      onClick={handleUseForBuatSuratManual}
                       className="py-3 px-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-xs transition-all cursor-pointer"
-                      title="Gunakan nomor ini untuk membuat Surat Lainnya pada menu Buat Surat"
+                      title="Gunakan nomor ini untuk membuat surat secara manual dan unggah dokumen ke arsip"
                     >
-                      <FileText className="w-4 h-4" />
-                      <span>Surat Lainnya</span>
+                      <Upload className="w-4 h-4" />
+                      <span>Buat Surat Manual</span>
                     </button>
                   </div>
                 )}

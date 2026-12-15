@@ -359,6 +359,8 @@ export default function App() {
     noSurat: string;
     klasifikasi: KlasifikasiMendagriItem;
     targetJenisSurat?: JenisSuratKeluar;
+    mode?: 'template' | 'manual';
+    tglSurat?: string;
   } | null>(null);
 
   // Real-time Cloud Sync Toast Notifications
@@ -1132,9 +1134,19 @@ export default function App() {
   const handleSelectNumberForSurat = (
     noSurat: string,
     klasifikasi: KlasifikasiMendagriItem,
-    targetJenisSurat?: JenisSuratKeluar
+    targetJenisSurat?: JenisSuratKeluar,
+    options?: {
+      mode?: 'template' | 'manual';
+      tglSurat?: string;
+    }
   ) => {
-    setSelectedAutoNumber({ noSurat, klasifikasi, targetJenisSurat });
+    setSelectedAutoNumber({
+      noSurat,
+      klasifikasi,
+      targetJenisSurat,
+      mode: options?.mode,
+      tglSurat: options?.tglSurat,
+    });
     setActiveTab('surat_keluar');
   };
 

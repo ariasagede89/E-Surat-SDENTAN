@@ -84,7 +84,7 @@ import {
   getKodeDefaultByJenis,
 } from '../utils/numberGenerator';
 import { formatDiktumLabel, getIndonesianOrdinalWord } from '../utils/diktumUtils';
-import { readFileAsDataUrl, openOrDownloadDocument } from '../utils/fileUtils';
+import { readFileAsDataUrl } from '../utils/fileUtils';
 import { stripRichTags } from '../utils/richTextUtils';
 import { RichTextField } from './RichTextField';
 import {
@@ -92,6 +92,10 @@ import {
   KalenderKecilHariTanggalInput,
   KalenderKecilTriggerButton,
 } from './KalenderKecilPicker';
+import {
+  DocumentLinkPreviewModal,
+  PreviewDocumentTarget,
+} from './DocumentLinkPreviewModal';
 
 import type { AutoNumberEditContext } from './AutoNumberModal';
 
@@ -130,6 +134,8 @@ interface SuratKeluarViewProps {
     noSurat: string;
     klasifikasi: KlasifikasiMendagriItem;
     targetJenisSurat?: JenisSuratKeluar;
+    mode?: 'template' | 'manual';
+    tglSurat?: string;
   } | null;
   onClearSelectedNumber?: () => void;
 }
@@ -603,6 +609,8 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
   const [wordTempelTtd, setWordTempelTtd] = useState<boolean>(false);
   const [wordTempelCap, setWordTempelCap] = useState<boolean>(false);
   const [wordPaperSize, setWordPaperSize] = useState<PaperSize>('A4');
+  const [previewAttachmentTarget, setPreviewAttachmentTarget] =
+    useState<PreviewDocumentTarget | null>(null);
 
   // Form State for Surat Keluar
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -1005,13 +1013,28 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
       setNoSurat(initialSelectedNumber.noSurat);
       setKodeKlasifikasi(initialSelectedNumber.klasifikasi.kode);
       setNamaKlasifikasi(initialSelectedNumber.klasifikasi.uraian);
-      if (initialSelectedNumber.targetJenisSurat) {
-        setJenisSurat(initialSelectedNumber.targetJenisSurat);
-        if (initialSelectedNumber.targetJenisSurat === 'surat_eksternal') {
-          setPerihal(initialSelectedNumber.perihal || 'Surat Lainnya');
-        }
+      if (initialSelectedNumber.tglSurat) {
+        setTglSurat(initialSelectedNumber.tglSurat);
       }
-      setActiveFormWindow(null);
+      if (initialSelectedNumber.mode === 'manual') {
+        setTujuan('');
+        setPerihal('');
+        setStatus('Terkirim');
+        setActiveFormWindow('upload_dokumen');
+      } else if (initialSelectedNumber.mode === 'template') {
+        if (initialSelectedNumber.targetJenisSurat) {
+          setJenisSurat(initialSelectedNumber.targetJenisSurat);
+        }
+        setActiveFormWindow('detail');
+      } else {
+        if (initialSelectedNumber.targetJenisSurat) {
+          setJenisSurat(initialSelectedNumber.targetJenisSurat);
+          if (initialSelectedNumber.targetJenisSurat === 'surat_eksternal') {
+            setPerihal('Surat Lainnya');
+          }
+        }
+        setActiveFormWindow(null);
+      }
       setFormWindowError('');
       setManualDocNama('');
       setManualDocUrl('');
@@ -3127,9 +3150,18 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
                               <Paperclip className="w-3 h-3 text-indigo-600 shrink-0" />
                               <button
                                 type="button"
-                                onClick={() => openOrDownloadDocument(sk.lampiranNama || sk.dataKhusus?.lampiranNama || 'Berkas', sk.lampiranUrl || sk.dataKhusus?.lampiranUrl)}
-                                className="underline hover:text-indigo-900 truncate max-w-[170px]"
-                                title="Buka berkas lampiran"
+                                onClick={() =>
+                                  setPreviewAttachmentTarget({
+                                    title: sk.noSurat || sk.lampiranNama || sk.dataKhusus?.lampiranNama || 'Lampiran Surat Keluar',
+                                    subtitle: sk.perihal || undefined,
+                                    fileName: sk.lampiranNama || sk.dataKhusus?.lampiranNama || 'Berkas',
+                                    fileUrl: sk.lampiranUrl || sk.dataKhusus?.lampiranUrl,
+                                    fileType: sk.lampiranTipe || sk.dataKhusus?.lampiranTipe,
+                                    fileSize: sk.lampiranUkuran || sk.dataKhusus?.lampiranUkuran,
+                                  })
+                                }
+                                className="underline hover:text-indigo-900 truncate max-w-[170px] cursor-pointer"
+                                title="Pratinjau berkas lampiran"
                               >
                                 {sk.lampiranNama || sk.dataKhusus?.lampiranNama || 'Berkas Terlampir'}
                               </button>
@@ -3331,9 +3363,18 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
                           <div className="mt-1 flex items-center gap-1.5">
                             <button
                               type="button"
-                              onClick={() => openOrDownloadDocument(ar.lampiranNama || 'Dokumen_Arsip', ar.lampiranUrl!)}
+                              onClick={() =>
+                                setPreviewAttachmentTarget({
+                                  title: ar.noSurat || ar.lampiranNama || 'Dokumen Arsip',
+                                  subtitle: ar.perihal || undefined,
+                                  fileName: ar.lampiranNama || 'Dokumen_Arsip',
+                                  fileUrl: ar.lampiranUrl!,
+                                  fileType: ar.lampiranTipe,
+                                  fileSize: ar.lampiranUkuran,
+                                })
+                              }
                               className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-900 text-[10px] font-semibold hover:bg-indigo-100 transition-colors cursor-pointer"
-                              title="Buka / Unduh Dokumen Arsip"
+                              title="Pratinjau / Unduh Dokumen Arsip"
                             >
                               <Paperclip className="w-3 h-3 text-indigo-700" />
                               <span className="truncate max-w-[130px] sm:max-w-[170px]">{ar.lampiranNama || 'Dokumen Terlampir'}</span>
@@ -3479,48 +3520,51 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
                       onClick={() => {
                         const newJenis = fmt.id as JenisSuratKeluar;
                         setJenisSurat(newJenis);
-                        // Otomatisasi penomoran surat saat memilih jenis surat
-                        const auto = hitungNomorOtomatis(newJenis, tglSurat);
-                        setNoSurat(auto.nomor);
-                        setKodeKlasifikasi(auto.kode);
-                        setNamaKlasifikasi(auto.nama);
 
-                        if (newJenis === 'surat_ijin_guru') {
-                          setPerihal('Permohonan Izin Tidak Masuk Sekolah');
-                          setTujuan('Kepala SDN 1 Pekutatan');
-                        } else if (newJenis === 'surat_keterangan') {
-                          setPerihal('Surat Keterangan Aktif Belajar Peserta Didik');
-                        } else if (newJenis === 'surat_undangan') {
-                          setPerihal('Undangan Rapat Dinas Dewan Guru');
-                        } else if (newJenis === 'surat_keputusan') {
-                          setPerihal('Keputusan Kepala Sekolah tentang Pembagian Tugas Mengajar');
-                        } else if (newJenis === 'surat_tugas') {
-                          setPerihal('Surat Perintah Tugas Mengikuti Kegiatan Kedinasan');
-                        } else if (newJenis === 'surat_pengantar') {
-                          if (spSubJenis === 'dokumen') {
-                            setPerihal('Surat Pengantar Pengiriman Berkas Laporan BOSP');
-                            setTujuan('Kepala Dinas Pendidikan Kepemudaan dan Olahraga Kab. Jembrana');
-                          } else if (spSubJenis === 'siswa') {
-                            setPerihal('Surat Pengantar Peserta Lomba Siswa');
-                            setTujuan('Panitia Pelaksana Kegiatan');
-                          } else {
-                            setPerihal('Surat Pengantar Usulan Berkas PTK');
-                            setTujuan('Kepala Dinas Pendidikan Kepemudaan dan Olahraga Kab. Jembrana');
+                        if (!editingId) {
+                          // Otomatisasi penomoran surat saat memilih jenis surat (hanya saat buat surat baru)
+                          const auto = hitungNomorOtomatis(newJenis, tglSurat);
+                          setNoSurat(auto.nomor);
+                          setKodeKlasifikasi(auto.kode);
+                          setNamaKlasifikasi(auto.nama);
+
+                          if (newJenis === 'surat_ijin_guru') {
+                            setPerihal('Permohonan Izin Tidak Masuk Sekolah');
+                            setTujuan('Kepala SDN 1 Pekutatan');
+                          } else if (newJenis === 'surat_keterangan') {
+                            setPerihal('Surat Keterangan Aktif Belajar Peserta Didik');
+                          } else if (newJenis === 'surat_undangan') {
+                            setPerihal('Undangan Rapat Dinas Dewan Guru');
+                          } else if (newJenis === 'surat_keputusan') {
+                            setPerihal('Keputusan Kepala Sekolah tentang Pembagian Tugas Mengajar');
+                          } else if (newJenis === 'surat_tugas') {
+                            setPerihal('Surat Perintah Tugas Mengikuti Kegiatan Kedinasan');
+                          } else if (newJenis === 'surat_pengantar') {
+                            if (spSubJenis === 'dokumen') {
+                              setPerihal('Surat Pengantar Pengiriman Berkas Laporan BOSP');
+                              setTujuan('Kepala Dinas Pendidikan Kepemudaan dan Olahraga Kab. Jembrana');
+                            } else if (spSubJenis === 'siswa') {
+                              setPerihal('Surat Pengantar Peserta Lomba Siswa');
+                              setTujuan('Panitia Pelaksana Kegiatan');
+                            } else {
+                              setPerihal('Surat Pengantar Usulan Berkas PTK');
+                              setTujuan('Kepala Dinas Pendidikan Kepemudaan dan Olahraga Kab. Jembrana');
+                            }
+                          } else if (newJenis === 'surat_rekomendasi') {
+                            if (rekSubJenis === 'siswa') {
+                              setPerihal('Surat Rekomendasi Peserta Didik');
+                              setTujuan(rekSiswaNama || 'Peserta Didik');
+                            } else {
+                              setPerihal('Surat Rekomendasi Pendidik dan Tenaga Kependidikan');
+                              setTujuan(rekPtkNama || 'PTK');
+                            }
+                          } else if (newJenis === 'surat_permohonan') {
+                            setPerihal('Permohonan Bantuan / Dukungan Kegiatan Sekolah');
+                            setTujuan(permTujuanList[0] || '');
+                          } else if (newJenis === 'surat_eksternal') {
+                            setPerihal('Surat Lainnya');
+                            setTujuan('');
                           }
-                        } else if (newJenis === 'surat_rekomendasi') {
-                          if (rekSubJenis === 'siswa') {
-                            setPerihal('Surat Rekomendasi Peserta Didik');
-                            setTujuan(rekSiswaNama || 'Peserta Didik');
-                          } else {
-                            setPerihal('Surat Rekomendasi Pendidik dan Tenaga Kependidikan');
-                            setTujuan(rekPtkNama || 'PTK');
-                          }
-                        } else if (newJenis === 'surat_permohonan') {
-                          setPerihal('Permohonan Bantuan / Dukungan Kegiatan Sekolah');
-                          setTujuan(permTujuanList[0] || '');
-                        } else if (newJenis === 'surat_eksternal') {
-                          setPerihal('Surat Lainnya');
-                          setTujuan('');
                         }
                       }}
                       className={`py-2.5 px-3 text-xs sm:text-sm font-semibold rounded-xl text-left transition-all border cursor-pointer ${
@@ -3540,57 +3584,67 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
                     <label className="font-semibold text-slate-700 text-sm">
-                      {jenisSurat === 'surat_ijin_guru' ? 'Nomor Surat (Pribadi)' : 'Nomor Surat (Otomatis) *'}
+                      {jenisSurat === 'surat_ijin_guru'
+                        ? 'Nomor Surat (Pribadi)'
+                        : editingId
+                        ? 'Nomor Surat (Mode Edit) *'
+                        : 'Nomor Surat (Otomatis) *'}
                     </label>
                     {jenisSurat !== 'surat_ijin_guru' && (
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const dateObj = tglSurat ? new Date(tglSurat) : new Date();
-                            const targetYear = dateObj.getFullYear();
-                            const nextSeq = getNextNomorUrut(suratKeluarList, arsipList, targetYear);
-                            const defaultKode = getKodeDefaultByJenis(jenisSurat).kode;
-                            const refreshed = refreshNomorUrut(
-                              noSurat,
-                              kodeKlasifikasi || defaultKode,
-                              nextSeq,
-                              sekolah.kodeSuratSekolah || 'SDN1PKT',
-                              dateObj
-                            );
-                            setNoSurat(refreshed);
-                          }}
-                          className="text-xs text-emerald-700 hover:text-emerald-900 font-bold flex items-center gap-1 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1 rounded-lg border border-emerald-200 transition-colors cursor-pointer"
-                          title="Segarkan nomor urut surat otomatis tersinkronisasi dengan Surat Keluar & Arsip (kode klasifikasi tetap dipertahankan)"
-                        >
-                          <RefreshCw className="w-3 h-3 text-emerald-600" />
-                          <span>Segarkan Urut</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onOpenAutoNumberModal({
-                              mode: 'ubah_kode',
-                              noSurat,
-                              kodeKlasifikasi,
-                              namaKlasifikasi,
-                              tglSurat,
-                              onApply: (result) => {
-                                setNoSurat(result.noSurat);
-                                setKodeKlasifikasi(result.kodeKlasifikasi);
-                                setNamaKlasifikasi(result.namaKlasifikasi);
-                                if (result.tglSurat) {
-                                  setTglSurat(result.tglSurat);
-                                }
-                              },
-                            })
-                          }
-                          className="text-xs text-slate-500 hover:text-slate-800 underline cursor-pointer"
-                          title="Ubah Kode Klasifikasi atau Nomor Urut Surat"
-                        >
-                          Ubah Kode
-                        </button>
-                      </div>
+                      editingId ? (
+                        <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-lg border border-emerald-200">
+                          No. Surat Lama Dipertahankan
+                        </span>
+                      ) : (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const dateObj = tglSurat ? new Date(tglSurat) : new Date();
+                              const targetYear = dateObj.getFullYear();
+                              const nextSeq = getNextNomorUrut(suratKeluarList, arsipList, targetYear);
+                              const defaultKode = getKodeDefaultByJenis(jenisSurat).kode;
+                              const refreshed = refreshNomorUrut(
+                                noSurat,
+                                kodeKlasifikasi || defaultKode,
+                                nextSeq,
+                                sekolah.kodeSuratSekolah || 'SDN1PKT',
+                                dateObj
+                              );
+                              setNoSurat(refreshed);
+                            }}
+                            className="text-xs text-emerald-700 hover:text-emerald-900 font-bold flex items-center gap-1 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1 rounded-lg border border-emerald-200 transition-colors cursor-pointer"
+                            title="Segarkan nomor urut surat otomatis tersinkronisasi dengan Surat Keluar & Arsip (kode klasifikasi tetap dipertahankan)"
+                          >
+                            <RefreshCw className="w-3 h-3 text-emerald-600" />
+                            <span>Segarkan Urut</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenAutoNumberModal({
+                                mode: 'ubah_kode',
+                                noSurat,
+                                kodeKlasifikasi,
+                                namaKlasifikasi,
+                                tglSurat,
+                                onApply: (result) => {
+                                  setNoSurat(result.noSurat);
+                                  setKodeKlasifikasi(result.kodeKlasifikasi);
+                                  setNamaKlasifikasi(result.namaKlasifikasi);
+                                  if (result.tglSurat) {
+                                    setTglSurat(result.tglSurat);
+                                  }
+                                },
+                              })
+                            }
+                            className="text-xs text-slate-500 hover:text-slate-800 underline cursor-pointer"
+                            title="Ubah Kode Klasifikasi atau Nomor Urut Surat"
+                          >
+                            Ubah Kode
+                          </button>
+                        </div>
+                      )
                     )}
                   </div>
                   {jenisSurat === 'surat_ijin_guru' ? (
@@ -3619,24 +3673,9 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
                     title="Pilih Tanggal Surat"
                     onChange={(newTgl) => {
                       setTglSurat(newTgl);
-                      if (jenisSurat !== 'surat_ijin_guru') {
-                        const existingSeq = extractNomorUrut(noSurat);
-                        if (editingId && existingSeq) {
-                          const dateObj = newTgl ? new Date(newTgl) : new Date();
-                          const kodeAktif =
-                            kodeKlasifikasi || getKodeDefaultByJenis(jenisSurat).kode;
-                          setNoSurat(
-                            generateNomorSurat(
-                              kodeAktif,
-                              existingSeq,
-                              sekolah.kodeSuratSekolah || 'SDN1PKT',
-                              dateObj
-                            )
-                          );
-                        } else {
-                          const auto = hitungNomorOtomatis(jenisSurat, newTgl);
-                          setNoSurat(auto.nomor);
-                        }
+                      if (!editingId && jenisSurat !== 'surat_ijin_guru') {
+                        const auto = hitungNomorOtomatis(jenisSurat, newTgl);
+                        setNoSurat(auto.nomor);
                       }
                     }}
                     className="sm:py-3 shadow-2xs"
@@ -3875,13 +3914,17 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
                           <button
                             type="button"
                             onClick={() =>
-                              openOrDownloadDocument(
-                                manualDocNama || 'Dokumen_Surat_Keluar',
-                                manualDocUrl
-                              )
+                              setPreviewAttachmentTarget({
+                                title: noSurat || manualDocNama || 'Dokumen Surat Keluar',
+                                subtitle: perihal || undefined,
+                                fileName: manualDocNama || 'Dokumen_Surat_Keluar',
+                                fileUrl: manualDocUrl,
+                                fileType: manualDocTipe,
+                                fileSize: manualDocUkuran,
+                              })
                             }
                             className="px-2.5 py-1 text-xs font-semibold bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg transition-colors flex items-center gap-1 cursor-pointer"
-                            title="Buka / Unduh Dokumen"
+                            title="Pratinjau / Unduh Dokumen"
                           >
                             <Eye className="w-3.5 h-3.5 text-indigo-700" />
                             <span>Lihat</span>
@@ -8933,9 +8976,18 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
                           <div className="flex items-center gap-1.5 shrink-0">
                             <button
                               type="button"
-                              onClick={() => openOrDownloadDocument(eksternalLampiranNama || 'Berkas_Surat_Lainnya', eksternalLampiranUrl)}
+                              onClick={() =>
+                                setPreviewAttachmentTarget({
+                                  title: noSurat || eksternalLampiranNama || 'Berkas Surat Lainnya',
+                                  subtitle: perihal || undefined,
+                                  fileName: eksternalLampiranNama || 'Berkas_Surat_Lainnya',
+                                  fileUrl: eksternalLampiranUrl,
+                                  fileType: eksternalLampiranTipe,
+                                  fileSize: eksternalLampiranUkuran,
+                                })
+                              }
                               className="px-2 py-1 text-xs font-semibold bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg transition-colors flex items-center gap-1 cursor-pointer"
-                              title="Buka / Unduh Berkas"
+                              title="Pratinjau / Unduh Berkas"
                             >
                               <Eye className="w-3.5 h-3.5 text-emerald-700" />
                               <span>Lihat</span>
@@ -9103,26 +9155,32 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <label className="block font-semibold text-slate-700 text-sm">Nomor Surat *</label>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const dateObj = arsipTglSurat ? new Date(arsipTglSurat) : new Date();
-                      const targetYear = dateObj.getFullYear();
-                      const nextSeq = getNextNomorUrut(suratKeluarList, arsipList, targetYear);
-                      const autoNo = generateNomorSurat(
-                        arsipKode || '400.3.5',
-                        nextSeq,
-                        sekolah.kodeSuratSekolah || 'SDN1PKT',
-                        dateObj
-                      );
-                      setArsipNoSurat(autoNo);
-                    }}
-                    className="text-xs text-indigo-700 hover:text-indigo-900 font-bold flex items-center gap-1 bg-indigo-50 hover:bg-indigo-100 px-2.5 py-1 rounded-lg border border-indigo-200 transition-colors cursor-pointer"
-                    title="Buat nomor surat otomatis berdasarkan nomor urut berikutnya sesuai tahun surat"
-                  >
-                    <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
-                    <span>No. Urut Otomatis (#{formatNomorUrut(getNextNomorUrut(suratKeluarList, arsipList, arsipTglSurat || new Date()))})</span>
-                  </button>
+                  {editingArsipId ? (
+                    <span className="text-[11px] font-semibold text-indigo-700 bg-indigo-50 px-2.5 py-0.5 rounded-lg border border-indigo-200">
+                      No. Surat Lama Dipertahankan
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const dateObj = arsipTglSurat ? new Date(arsipTglSurat) : new Date();
+                        const targetYear = dateObj.getFullYear();
+                        const nextSeq = getNextNomorUrut(suratKeluarList, arsipList, targetYear);
+                        const autoNo = generateNomorSurat(
+                          arsipKode || '400.3.5',
+                          nextSeq,
+                          sekolah.kodeSuratSekolah || 'SDN1PKT',
+                          dateObj
+                        );
+                        setArsipNoSurat(autoNo);
+                      }}
+                      className="text-xs text-indigo-700 hover:text-indigo-900 font-bold flex items-center gap-1 bg-indigo-50 hover:bg-indigo-100 px-2.5 py-1 rounded-lg border border-indigo-200 transition-colors cursor-pointer"
+                      title="Buat nomor surat otomatis berdasarkan nomor urut berikutnya sesuai tahun surat"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
+                      <span>No. Urut Otomatis (#{formatNomorUrut(getNextNomorUrut(suratKeluarList, arsipList, arsipTglSurat || new Date()))})</span>
+                    </button>
+                  )}
                 </div>
                 <input
                   type="text"
@@ -9329,9 +9387,18 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
-                        onClick={() => openOrDownloadDocument(arsipLampiranNama || 'Dokumen_Arsip', arsipLampiranUrl)}
+                        onClick={() =>
+                          setPreviewAttachmentTarget({
+                            title: arsipNoSurat || arsipLampiranNama || 'Dokumen Arsip',
+                            subtitle: arsipPerihal || undefined,
+                            fileName: arsipLampiranNama || 'Dokumen_Arsip',
+                            fileUrl: arsipLampiranUrl,
+                            fileType: arsipLampiranTipe,
+                            fileSize: arsipLampiranUkuran,
+                          })
+                        }
                         className="px-2.5 py-1 text-xs font-semibold bg-indigo-50 hover:bg-indigo-100 text-indigo-900 rounded-lg transition-colors flex items-center gap-1 cursor-pointer"
-                        title="Buka / Unduh Dokumen"
+                        title="Pratinjau / Unduh Dokumen"
                       >
                         <Eye className="w-3.5 h-3.5" />
                         <span>Lihat</span>
@@ -9857,6 +9924,11 @@ export const SuratKeluarView: React.FC<SuratKeluarViewProps> = ({
           </div>
         </div>
       )}
+      {/* Modal Pratinjau Dokumen & Link Lampiran */}
+      <DocumentLinkPreviewModal
+        target={previewAttachmentTarget}
+        onClose={() => setPreviewAttachmentTarget(null)}
+      />
     </div>
   );
 };

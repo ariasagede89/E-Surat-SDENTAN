@@ -18,6 +18,8 @@ import {
   Eye,
 } from 'lucide-react';
 
+import { isChunkedAttachmentUrl, resolveAttachmentUrl } from '../firebase/firestoreService';
+
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 interface LokerFilePreviewProps {
@@ -531,7 +533,8 @@ export const LokerFilePreview: React.FC<LokerFilePreviewProps> = ({
   fileTipe,
   judul,
 }) => {
-  const kind = detectPreviewKind(fileUrl, fileNama, fileTipe);
+  const [resolvedUrl, setResolvedUrl] = useState<string>(fileUrl);
+  const kind = detectPreviewKind(resolvedUrl, fileNama, fileTipe);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -591,6 +594,7 @@ export const LokerFilePreview: React.FC<LokerFilePreviewProps> = ({
 
     setLoading(true);
     setError(null);
+    setResolvedUrl(fileUrl);
     setImageObjectUrl(null);
     setImageFitWidth(true);
     setImageZoom(1);
@@ -610,16 +614,34 @@ export const LokerFilePreview: React.FC<LokerFilePreviewProps> = ({
 
     const loadPreview = async () => {
       try {
-        if (kind === 'unsupported') {
+        let activeUrl = fileUrl;
+        if (isChunkedAttachmentUrl(activeUrl)) {
+          const loadedChunked = await resolveAttachmentUrl(activeUrl);
+          if (cancelled) return;
+          if (!loadedChunked) {
+            setError('Gagal memuat berkas dari penyimpanan server. Pastikan koneksi internet aktif lalu coba lagi.');
+            setLoading(false);
+            return;
+          }
+          activeUrl = loadedChunked;
+        }
+
+        if (!cancelled && activeUrl !== resolvedUrl) {
+          setResolvedUrl(activeUrl);
+        }
+
+        const activeKind = detectPreviewKind(activeUrl, fileNama, fileTipe);
+
+        if (activeKind === 'unsupported') {
           if (!cancelled) setLoading(false);
           return;
         }
 
-        const bytes = await decodeFileToBytes(fileUrl);
+        const bytes = await decodeFileToBytes(activeUrl);
         if (cancelled) return;
 
-        if (kind === 'image') {
-          const mime = inferBinaryMime(fileNama, fileTipe, fileUrl, 'image/jpeg');
+        if (activeKind === 'image') {
+          const mime = inferBinaryMime(fileNama, fileTipe, activeUrl, 'image/jpeg');
           const blob = new Blob(
             [bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer],
             { type: mime }
@@ -630,9 +652,9 @@ export const LokerFilePreview: React.FC<LokerFilePreviewProps> = ({
           return;
         }
 
-        if (kind === 'audio' || kind === 'video') {
-          const fallback = kind === 'audio' ? 'audio/mpeg' : 'video/mp4';
-          const mime = inferBinaryMime(fileNama, fileTipe, fileUrl, fallback);
+        if (activeKind === 'audio' || activeKind === 'video') {
+          const fallback = activeKind === 'audio' ? 'audio/mpeg' : 'video/mp4';
+          const mime = inferBinaryMime(fileNama, fileTipe, activeUrl, fallback);
           const blob = new Blob(
             [bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer],
             { type: mime }
@@ -643,7 +665,7 @@ export const LokerFilePreview: React.FC<LokerFilePreviewProps> = ({
           return;
         }
 
-        if (kind === 'pdf') {
+        if (activeKind === 'pdf') {
           activeLoadingTask = pdfjsLib.getDocument({ data: bytes.slice() });
           const loadedPdf = await activeLoadingTask.promise;
           if (cancelled) {
@@ -659,7 +681,7 @@ export const LokerFilePreview: React.FC<LokerFilePreviewProps> = ({
           return;
         }
 
-        if (kind === 'docx') {
+        if (activeKind === 'docx') {
           const arrayBuffer = bytes.buffer.slice(
             bytes.byteOffset,
             bytes.byteOffset + bytes.byteLength
@@ -682,7 +704,7 @@ export const LokerFilePreview: React.FC<LokerFilePreviewProps> = ({
           return;
         }
 
-        if (kind === 'doc') {
+        if (activeKind === 'doc') {
           const headSample = new TextDecoder('utf-8', { fatal: false })
             .decode(bytes.slice(0, 1024))
             .trim()
@@ -721,7 +743,7 @@ export const LokerFilePreview: React.FC<LokerFilePreviewProps> = ({
           return;
         }
 
-        if (kind === 'spreadsheet') {
+        if (activeKind === 'spreadsheet') {
           const workbook = XLSX.read(bytes, { type: 'array', cellStyles: true });
           const parsedSheets: SheetData[] = workbook.SheetNames.map((sheetName) => {
             const sheet = workbook.Sheets[sheetName];
@@ -738,7 +760,7 @@ export const LokerFilePreview: React.FC<LokerFilePreviewProps> = ({
           return;
         }
 
-        if (kind === 'pptx') {
+        if (activeKind === 'pptx') {
           const slides = await extractPptxSlides(bytes);
           if (cancelled) return;
           setPptxSlides(slides);
@@ -746,7 +768,7 @@ export const LokerFilePreview: React.FC<LokerFilePreviewProps> = ({
           return;
         }
 
-        if (kind === 'html') {
+        if (activeKind === 'html') {
           const fullHtml = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
           const sanitized = DOMPurify.sanitize(fullHtml, {
             WHOLE_DOCUMENT: true,
@@ -759,7 +781,7 @@ export const LokerFilePreview: React.FC<LokerFilePreviewProps> = ({
           return;
         }
 
-        if (kind === 'text') {
+        if (activeKind === 'text') {
           const decoded = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
           const ext = getFileExtension(fileNama);
           setPlainText(ext === 'rtf' || decoded.trimStart().startsWith('{\\rtf') ? stripRtfToPlainText(decoded) : decoded);
@@ -788,7 +810,7 @@ export const LokerFilePreview: React.FC<LokerFilePreviewProps> = ({
         void activeLoadingTask.destroy();
       }
     };
-  }, [fileUrl, fileNama, fileTipe, kind, computeFitPdfScale]);
+  }, [fileUrl, fileNama, fileTipe, computeFitPdfScale]);
 
   const handleIframeLoad = (e: React.SyntheticEvent<HTMLIFrameElement>) => {
     try {
